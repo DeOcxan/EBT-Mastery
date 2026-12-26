@@ -3,9 +3,9 @@
 import pytest
 import torch
 
-from ebt.config import ThinkingConfig, TrainingMode
-from ebt.core.objective import trajectory_loss
-from ebt.core.thinking import ThinkingLoop
+from equipoise.config import ThinkingConfig, TrainingMode
+from equipoise.energy.objective import trajectory_loss
+from equipoise.energy.thinking import ThinkingLoop
 from support import TransformedTanhEnergy
 
 
@@ -41,8 +41,8 @@ def test_mps_gradients_match_cpu(mode):
 
 def patch_energy_gradients(device):
     """S1 parameter gradients of a small patch-transformer energy (method.md section 17.3)."""
-    from ebt.config import PatchTransformerConfig
-    from ebt.models.patch_transformer import PatchEnergy
+    from equipoise.config import PatchTransformerConfig
+    from equipoise.models.patch_transformer import PatchEnergy
 
     torch.manual_seed(17)
     model = PatchEnergy(PatchTransformerConfig(image_size=8, patch=4, dim=16, depth=2, heads=2))
@@ -74,19 +74,21 @@ def test_mps_patch_energy_second_order_gradients_match_cpu():
         torch.testing.assert_close(computed, reference)
 
 
-def text_energy_gradients(device, layout):
+def text_energy_gradients(device, layout, dtype=torch.float32):
     """S2 parameter gradients of a small causal text EBT: the double backward runs through
-    RMSNorm, rotary positions, attention, SwiGLU and the norm_pred RMSNorm (method.md 18.3)."""
-    from ebt.models.text_transformer import TextEnergy, TextTransformerConfig
-    from ebt.tasks.text import cross_entropy
+    RMSNorm, rotary positions, attention, SwiGLU and the norm_pred RMSNorm (method.md 18.3), in
+    `dtype`, returned in float64."""
+    from equipoise.config import TextTransformerConfig
+    from equipoise.metrics.likelihood import cross_entropy
+    from equipoise.models.text_transformer import TextEnergy
 
     torch.manual_seed(19)
     model = TextEnergy(TextTransformerConfig(vocabulary=9, dim=64, depth=2, layout=layout))
-    model = model.to(device)
+    model = model.to(device, dtype)
     generator = torch.Generator().manual_seed(20)
     context = torch.randint(0, 9, (3, 6), generator=generator).to(device)
     target = torch.randint(0, 9, (3, 6), generator=generator).to(device)
-    initial = torch.randn(3, 6, 9, generator=generator).to(device)
+    initial = torch.randn(3, 6, 9, generator=generator).to(device, dtype)
     loop = ThinkingLoop(
         ThinkingConfig(
             mode=TrainingMode.S2,
@@ -95,10 +97,11 @@ def text_energy_gradients(device, layout):
             steps_min=3,
             steps_max=3,
         )
-    ).to(device)
+    ).to(device, dtype)
     trajectory = loop.train_trajectory(model, context, initial)
     loss = cross_entropy(trajectory.candidates[-1], target)
-    return [gradient.cpu() for gradient in torch.autograd.grad(loss, list(model.parameters()))]
+    gradients = torch.autograd.grad(loss, list(model.parameters()))
+    return [gradient.cpu().double() for gradient in gradients]
 
 
 @pytest.mark.mps
@@ -110,4 +113,4 @@ def test_mps_text_energy_s2_gradients_match_cpu(layout):
     # Absolute tolerance from the measured float32 rounding error (docs/numerics.md,
     # "Text EBT gradients"); the default rtol of float32.
     for reference, computed in zip(cpu, mps, strict=True):
-        torch.testing.assert_close(computed, reference, rtol=1.3e-6, atol=7.2e-05)
+        torch.testing.assert_close(computed.float(), reference.float(), rtol=1.3e-6, atol=7.2e-05)

@@ -1,10 +1,11 @@
 """Replay buffer (method.md section 9)."""
 
+import pytest
 import torch
 
-from ebt.config import InferenceConfig, ReplayConfig, ThinkingConfig
-from ebt.core.analytic import QuadraticEnergy
-from ebt.core.replay import ReplayBuffer
+from analytic import QuadraticEnergy
+from equipoise.config import InferenceConfig, ReplayConfig, ThinkingConfig
+from equipoise.energy.replay import ReplayBuffer
 from support import float64_loop
 
 
@@ -99,3 +100,14 @@ def test_replayed_rows_restart_from_their_stored_candidates():
     replayed_start = batch.initial[batch.fresh :]
     assert sorted(replayed_start.squeeze(-1).tolist()) == [-6.0, 2.0, 4.0]
     torch.testing.assert_close(after[batch.fresh :], 0.5 * replayed_start)
+
+
+def test_the_v1_1_capacity_holds_three_optimizer_steps_of_fresh_rows():
+    """The authors' 192 rows are 3 optimizer steps of their 64 fresh rows per process (16 rows
+    per call, 4 calls per step); the v1.0 configuration keeps its 192."""
+    assert ReplayConfig.for_batch(64) == ReplayConfig(capacity=192, fraction=0.5)
+    assert ReplayConfig.for_batch(32).capacity == 96
+    assert ReplayConfig.for_batch(256).capacity == 768
+    assert ReplayConfig().capacity == 192
+    with pytest.raises(ValueError):
+        ReplayConfig.for_batch(0)

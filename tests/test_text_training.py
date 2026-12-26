@@ -1,17 +1,21 @@
 """Text language-model experiment on the fast tier with a synthetic corpus (method.md 18)."""
 
+import shutil
+from pathlib import Path
+
 import pytest
 import torch
 
-from ebt.checkpoints import save_checkpoint
-from ebt.config import Tier
-from ebt.core.thinking import ThinkingLoop
-from ebt.experiments import runner, text_lm
-from ebt.models.text_transformer import CausalTransformer, TextEnergy
-from ebt.results import read_json, read_result
-from ebt.tasks.text import bits_per_character, make_data
+from equipoise.checkpoints import save_checkpoint
+from equipoise.config import Tier
+from equipoise.energy.thinking import ThinkingLoop
+from equipoise.experiments import runner, text_lm
+from equipoise.metrics.likelihood import bits_per_character
+from equipoise.models.text_transformer import CausalTransformer, TextEnergy
+from equipoise.results import read_json, read_result
+from equipoise.tasks.text import make_data
+from support import CPU
 
-CPU = torch.device("cpu")
 LENGTH = text_lm.TIERS[Tier.FAST].sequence_length
 CORPUS = "".join(
     f"Line {i % 7}: to be, or not to be; that is the question {i % 3}.\n" for i in range(300)
@@ -110,6 +114,30 @@ def test_final_stage_stops_when_the_second_ebt_stage_is_missing(tmp_path, monkey
     assert not list(output.glob("*-seed*.json"))
 
 
+V1_0_TEXT = Path(__file__).resolve().parents[1] / "results" / "text" / "lm" / "full"
+
+
+def test_stage_all_refuses_a_v1_0_final_file_before_any_search(tmp_path, monkeypatch):
+    """The final file is checked before the first search call: nothing is trained or
+    written."""
+    output, checkpoints = tmp_path / "results", tmp_path / "checkpoints"
+    output.mkdir()
+    shutil.copyfile(V1_0_TEXT / "transformer-seed0.json", output / "transformer-seed0.json")
+    before = {p.name: p.read_bytes() for p in output.rglob("*")}
+
+    def fail(*args, **kwargs):
+        raise AssertionError("a run started")
+
+    monkeypatch.setattr(text_lm, "run", fail)
+    with pytest.raises(runner.StaleResultsError, match="replace-other-code") as raised:
+        text_lm.execute(
+            output, checkpoints, "all", ["transformer"], Tier.FAST, CPU, DATA, True, seeds=[0]
+        )
+    assert "transformer-seed0.json" in str(raised.value)
+    assert {p.name: p.read_bytes() for p in output.rglob("*")} == before
+    assert not checkpoints.exists()
+
+
 @pytest.mark.parametrize("model", text_lm.MODELS)
 def test_saved_and_reloaded_model_gives_identical_predictions(tmp_path, model):
     candidate = text_lm.search_space(model, Tier.FAST, tmp_path)[0]
@@ -117,7 +145,7 @@ def test_saved_and_reloaded_model_gives_identical_predictions(tmp_path, model):
     path = tmp_path / "checkpoint.pt"
     save_checkpoint(path, trained, "current code", result)
 
-    network, loop = text_lm.restore(path, CPU)
+    network, loop, _ = text_lm.restore(path, CPU)
     settings = text_lm.TIERS[Tier.FAST]
     seed = text_lm.FIXED_SEEDS["validation_initial"]
     predictions = text_lm.predict(network, loop, DATA.validation, seed, settings, CPU)
@@ -160,3 +188,21 @@ def test_a_final_run_with_samples_runs_on_mps(tmp_path, model):
     result, _, _ = text_lm.run(candidate, Tier.FAST, seed, torch.device("mps"), True, DATA)
     assert set(result.metrics) == {"validation", "test", "ood"}
     assert len(result.artifacts["samples"]["texts"]) == text_lm.SAMPLES
+
+
+def test_a_run_whose_every_validation_bpc_is_non_finite_stops_with_floating_point_error(
+    tmp_path, monkeypatch
+):
+    """No finite validation BPC means no checkpoint to keep; the runner records the
+    configuration as undefined instead of failing the search."""
+    monkeypatch.setattr(text_lm, "bits_per_character", lambda logits, target: float("nan"))
+    candidate = text_lm.search_space("transformer", Tier.FAST, tmp_path)[0]
+    with pytest.raises(FloatingPointError, match="no finite validation BPC in 2 validations"):
+        text_lm.run(candidate, Tier.FAST, 0, CPU, False, DATA)
+
+    def run(candidate, seed, with_test):
+        return text_lm.run(candidate, Tier.FAST, seed, CPU, with_test, DATA)
+
+    outcome = runner.evaluate(run, candidate, 0)
+    assert (outcome.result, outcome.metric, outcome.value) == (None, None, None)
+    assert outcome.undefined.startswith("FloatingPointError: no finite validation BPC")

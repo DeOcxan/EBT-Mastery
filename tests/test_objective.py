@@ -3,8 +3,8 @@
 import pytest
 import torch
 
-from ebt.config import TrainingMode
-from ebt.core.objective import trajectory_loss
+from equipoise.config import TrainingMode
+from equipoise.energy.objective import trajectory_loss
 
 
 def squared_error(prediction, target):

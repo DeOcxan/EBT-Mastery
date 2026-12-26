@@ -20,6 +20,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from equipoise.experiments.cli import V1_0_DEVICES, require_repository_root
+from equipoise.runtime.seeding import make_generator
+
 if TYPE_CHECKING:
     import torch
 
@@ -36,15 +39,15 @@ def gradients(
     of `tests/test_mps.py: test_mps_text_energy_s2_gradients_match_cpu`."""
     import torch
 
-    from ebt.config import ThinkingConfig, TrainingMode
-    from ebt.core.thinking import ThinkingLoop
-    from ebt.models.text_transformer import TextEnergy, TextTransformerConfig
-    from ebt.tasks.text import cross_entropy
+    from equipoise.config import TextTransformerConfig, ThinkingConfig, TrainingMode
+    from equipoise.energy.thinking import ThinkingLoop
+    from equipoise.metrics.likelihood import cross_entropy
+    from equipoise.models.text_transformer import TextEnergy
 
     torch.manual_seed(19)
     model = TextEnergy(TextTransformerConfig(vocabulary=9, dim=64, depth=2, layout=layout))
     model = model.to(device=device, dtype=dtype)
-    generator = torch.Generator().manual_seed(20)
+    generator = make_generator(20)
     context = torch.randint(0, 9, (3, 6), generator=generator).to(device)
     target = torch.randint(0, 9, (3, 6), generator=generator).to(device)
     initial = torch.randn(3, 6, 9, generator=generator).to(device=device, dtype=dtype)
@@ -166,11 +169,13 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
     measuring = commands.add_parser("measure")
-    measuring.add_argument("--device", default="mps")
+    # A v1.0 tool: the v1.0 devices only (cli.V1_0_DEVICES; method.md section 26.12).
+    measuring.add_argument("--device", default="mps", choices=list(V1_0_DEVICES))
     deciding = commands.add_parser("decide")
     deciding.add_argument("diagnosis", type=Path)
     deciding.add_argument("--factor", type=float, default=FACTOR)
     args = parser.parse_args(argv)
+    require_repository_root()
     if args.command == "measure":
         for row in measure(args.device):
             print(json.dumps(row), flush=True)

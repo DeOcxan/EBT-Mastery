@@ -3,8 +3,8 @@
 import torch
 from torch import Tensor
 
-from ebt.core.energy import EnergyModel
-from ebt.inference.dfo import DFOConfig, derivative_free_optimization
+from equipoise.energy.energy import EnergyModel
+from equipoise.inference.dfo import DFOConfig, derivative_free_optimization
 
 
 class Quadratic(EnergyModel):

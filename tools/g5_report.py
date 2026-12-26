@@ -18,16 +18,17 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from ebt.experiments.inference_g3_g4 import STEP_GRID, interval
-from ebt.experiments.inference_g5 import (
+from equipoise.experiments.cli import require_repository_root
+from equipoise.experiments.inference_g3_g4 import EXPERIMENT as G3_EXPERIMENT
+from equipoise.experiments.inference_g3_g4 import STEP_GRID, interval_record, shown
+from equipoise.experiments.inference_g5 import (
     EXPERIMENT,
     MNIST_LEVELS,
     PRIMARY_LEVEL,
     TASKS,
     level_directory,
 )
-from ebt.fingerprint import code_fingerprint
-from ebt.results import read_json, write_json
+from equipoise.results import read_json, write_json
 
 FIRST, LAST = STEP_GRID[0], STEP_GRID[-1]
 """F_0 = 1 and F = 64 inference steps (method.md 20.2)."""
@@ -74,8 +75,9 @@ their texts."""
 
 
 class G5ReportError(Exception):
-    """A required G5 file is missing, stale, limited, of another split or level, or from
-    another checkpoint than its in-distribution counterpart."""
+    """A required G5 file is missing, limited, of another split or level, of another code
+    fingerprint than the other G5 files of the report, or from another checkpoint than its
+    in-distribution counterpart."""
 
 
 def error_of(metric: str, value: float) -> float:
@@ -178,13 +180,6 @@ def outcome_text(key: str, task: str, i_id: dict, i_ood: dict) -> str:
     return OUTCOMES[key]
 
 
-def expected_settings(task: str, level: float | None) -> dict:
-    """The settings a G5 result of `task` (and MNIST `level`) must record (inference_g5)."""
-    if task == "mnist":
-        return {"name": "test", "noise_level": level, "noise_seed": MNIST_LEVELS[level]}
-    return {"name": "ood"}
-
-
 def field(data: dict, path: Path, keys: tuple[str, ...], label: str) -> Any:
     """data[keys[0]][keys[1]]...; G5ReportError naming the file and the field if absent."""
     value = data
@@ -220,20 +215,22 @@ def check_pair(
     """Read and check one in- and out-of-distribution pair; G5ReportError, naming the file and
     any missing field, on the first problem.
 
-    Both files must exist. The out-of-distribution result must carry the current inference_g5
-    fingerprint, have no row limit and the settings of its split and level. Both must have every
-    field the report reads: the seed, the checkpoint, the trained step count and a G3 curve with
-    every step of the grid. Both must come from the same checkpoint (equal SHA-256)."""
+    Both files must exist and have no row limit. The out-of-distribution result must have the
+    settings of its split and level. Both must have every field the report reads: the seed, the
+    checkpoint, the trained step count and a G3 curve with every step of the grid. Both must come
+    from the same checkpoint: equal checkpoint records (path, SHA-256 and the fingerprint of the
+    code that trained it). Which code wrote the in- and the out-of-distribution files is checked
+    over the whole report (`report_fingerprint`), not against the current code, so the published
+    v1.0 files stay reportable."""
     for path in (inside_path, outside_path):
         if not path.exists():
             raise G5ReportError(f"{label}: missing {path}")
     inside, outside = read_json(inside_path), read_json(outside_path)
-    if outside.get("code_fingerprint") != code_fingerprint(EXPERIMENT):
-        raise G5ReportError(f"{label}: {outside_path} is not from the current {EXPERIMENT} code")
-    if outside.get("test_rows_limit") is not None:
-        raise G5ReportError(
-            f"{label}: {outside_path} is limited to {outside['test_rows_limit']} rows"
-        )
+    # `.get`: a file without one of these fields is refused below with a G5ReportError that
+    # names the file, not with a KeyError.
+    for path, data in ((inside_path, inside), (outside_path, outside)):
+        if data.get("test_rows_limit") is not None:
+            raise G5ReportError(f"{label}: {path} is limited to {data['test_rows_limit']} rows")
     if outside.get("settings") != settings:
         raise G5ReportError(
             f"{label}: {outside_path} has settings {outside.get('settings')}, expected {settings}"
@@ -242,11 +239,35 @@ def check_pair(
     require_curve(inside, inside_path, metric, label)
     require_result(outside, outside_path, label)
     require_curve(outside, outside_path, metric, label)
-    if inside["checkpoint"]["sha256"] != outside["checkpoint"]["sha256"]:
+    same = ("checkpoint", "checkpoint_from_other_code")
+    if any(inside.get(key) != outside.get(key) for key in same):
         raise G5ReportError(
             f"{label}: {inside_path} and {outside_path} come from different checkpoints"
         )
     return inside, outside
+
+
+def report_fingerprint(
+    files: Sequence[tuple[Path, dict]],
+    label: str,
+    experiment: str = EXPERIMENT,
+    question: str = "G5",
+) -> str:
+    """The one code fingerprint of `experiment` that every file of `files` carries (by default
+    the out-of-distribution files, written by inference_g5; for the in-distribution files,
+    inference_g3_g4 and the question G3); G5ReportError naming the files of each fingerprint
+    when there is more than one."""
+    found: dict[str, list[str]] = {}
+    for path, data in files:
+        if data.get("experiment") != experiment or not data.get("code_fingerprint"):
+            raise G5ReportError(f"{label}: {path} is not an {experiment} result")
+        found.setdefault(data["code_fingerprint"], []).append(str(path))
+    if len(found) != 1:
+        listed = "; ".join(f"{key}: {', '.join(paths)}" for key, paths in sorted(found.items()))
+        raise G5ReportError(
+            f"{label}: the {question} files carry more than one fingerprint: {listed}"
+        )
+    return next(iter(found))
 
 
 def compare(metric: str, inside: list[dict], outside: list[dict], task: str = "") -> dict:
@@ -257,14 +278,14 @@ def compare(metric: str, inside: list[dict], outside: list[dict], task: str = ""
     result = {
         "seeds": [r["seed"] for r in inside],
         "trained_steps": trained,
-        "i_id": interval(i_id),
-        "i_ood": interval(i_ood),
-        "delta": interval(differences(i_id, i_ood)),
+        "i_id": interval_record(i_id),
+        "i_ood": interval_record(i_ood),
+        "delta": interval_record(differences(i_id, i_ood)),
     }
     for name, results in (("id", inside), ("ood", outside)):
         for step in (FIRST, trained, LAST):
             values = [at_step(r["g3"], metric, step) for r in results]
-            result[f"{metric}_{name}_{step}"] = interval(values)
+            result[f"{metric}_{name}_{step}"] = interval_record(values)
     result["outcome"] = outcome(result["i_id"], result["i_ood"], result["delta"])
     result["outcome_text"] = outcome_text(result["outcome"], task, result["i_id"], result["i_ood"])
     return result
@@ -272,29 +293,34 @@ def compare(metric: str, inside: list[dict], outside: list[dict], task: str = ""
 
 def task_report(results: Path, task: str, tier: str) -> dict:
     """The comparison of every model (and MNIST level) of `task`; G5ReportError if any
-    required file is missing or does not match."""
+    required file is missing or does not match, or the G5 files of the task carry more than one
+    fingerprint."""
+    return fingerprinted_report(results, task, tier)[0]
+
+
+def fingerprinted_report(results: Path, task: str, tier: str) -> tuple[dict, list]:
+    """`task_report` and the (path, data) of every out-of-distribution file it read."""
     settings = TASKS[task]
     base = results / task / "g5" / tier
     inside_dir = results / task / "g3_g4" / tier
     levels = sorted(MNIST_LEVELS) if task == "mnist" else [None]
     report: dict = {"task": task, "tier": tier, "metric": settings.metric, "comparisons": []}
+    read, read_inside = [], []
     for level in levels:
         directory = base if level is None else level_directory(base, level)
-        expected = expected_settings(task, level)
+        expected = settings.split(level)
         for model in settings.models:
             pairs = []
             for seed in settings.report_seeds:
                 where = "" if level is None else f" level {level:g}"
                 label = f"{task} {model}{where} seed {seed}"
+                inside_path = inside_dir / f"{model}-seed{seed}.json"
+                outside_path = directory / f"{model}-seed{seed}.json"
                 pairs.append(
-                    check_pair(
-                        inside_dir / f"{model}-seed{seed}.json",
-                        directory / f"{model}-seed{seed}.json",
-                        expected,
-                        label,
-                        settings.metric,
-                    )
+                    check_pair(inside_path, outside_path, expected, label, settings.metric)
                 )
+                read_inside.append((inside_path, pairs[-1][0]))
+                read.append((outside_path, pairs[-1][1]))
             primary = level in (None, PRIMARY_LEVEL)
             entry = {"model": model, "noise_level": level, "primary": primary}
             inside, outside = [p[0] for p in pairs], [p[1] for p in pairs]
@@ -303,17 +329,9 @@ def task_report(results: Path, task: str, tier: str) -> dict:
                 entry["outcome"] = None  # reported without an outcome (method.md 20.2)
                 entry["outcome_text"] = None
             report["comparisons"].append(entry)
-    return report
-
-
-def shown(value: dict, digits: int = 4) -> str:
-    mean, half = value["mean"], value["half_width"]
-    if mean is None:
-        return "undefined"
-    text = f"{mean:.{digits}f}" + ("" if half is None else f" ± {half:.{digits}f}")
-    if value["defined"] < len(value["values"]):
-        text += f" ({value['defined']} of {len(value['values'])} defined)"
-    return text
+    report_fingerprint(read_inside, task, G3_EXPERIMENT, "G3")
+    report_fingerprint(read, task)
+    return report, read
 
 
 def where_of(entry: dict) -> str:
@@ -372,12 +390,17 @@ def main() -> int:
     parser.add_argument("--results", type=Path, default=Path("results"))
     parser.add_argument("--tasks", nargs="+", choices=list(TASKS), default=list(TASKS))
     args = parser.parse_args()
-    for task in args.tasks:
-        try:
-            report = task_report(args.results, task, args.tier)
-        except G5ReportError as error:
-            print(f"G5 report error: {error}", file=sys.stderr)
-            return 1
+    require_repository_root()
+    reports, read = {}, []
+    try:
+        for task in args.tasks:
+            reports[task], files = fingerprinted_report(args.results, task, args.tier)
+            read += files
+        report_fingerprint(read, "every task")
+    except G5ReportError as error:
+        print(f"G5 report error: {error}", file=sys.stderr)
+        return 1
+    for task, report in reports.items():
         directory = args.results / task / "g5" / args.tier
         write_json(directory / "g5.json", report)
         (directory / "table.md").write_text(table(report))

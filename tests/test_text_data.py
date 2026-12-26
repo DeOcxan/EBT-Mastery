@@ -6,13 +6,11 @@ import math
 import pytest
 import torch
 
-from ebt.tasks.text import (
-    Vocabulary,
-    bits_per_character,
-    evaluation_windows,
+from equipoise.metrics.likelihood import bits_per_character
+from equipoise.tasks.characters import Vocabulary, evaluation_windows, read_checked
+from equipoise.tasks.text import (
     make_data,
     out_of_distribution_text,
-    read_checked,
     split_text,
     training_windows,
 )

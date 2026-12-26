@@ -1,15 +1,15 @@
-"""Question G5 (method.md 20): src/ebt/experiments/inference_g5.py and tools/g5_report.py."""
+"""Question G5 (method.md 20): src/equipoise/experiments/inference_g5.py and tools/g5_report.py."""
 
 import math
+from pathlib import Path
 
 import pytest
 import torch
 
-from ebt.checkpoints import checkpoint_path, save_checkpoint
-from ebt.config import Tier
-from ebt.experiments import inference_g3_g4 as core
-from ebt.experiments import inference_g5 as g5
-from ebt.experiments import (
+from equipoise.checkpoints import checkpoint_path, save_checkpoint
+from equipoise.config import Tier
+from equipoise.experiments import (
+    cli,
     inference_mnist,
     inference_regression,
     inference_text,
@@ -18,15 +18,16 @@ from ebt.experiments import (
     runner,
     text_lm,
 )
-from ebt.fingerprint import code_fingerprint, fingerprint_files
-from ebt.results import read_json, write_json
-from ebt.statistics import student_t_quantile
-from ebt.tasks.mnist import alpha_bar
-from ebt.tasks.text import make_data as make_text_data
-from support import synthetic_images
+from equipoise.experiments import inference_g3_g4 as core
+from equipoise.experiments import inference_g5 as g5
+from equipoise.fingerprint import code_fingerprint, fingerprint_files
+from equipoise.results import read_json, write_json
+from equipoise.statistics import student_t_quantile
+from equipoise.tasks.mnist import alpha_bar
+from equipoise.tasks.text import make_data as make_text_data
+from support import CPU
 from tools import g5_report as report
 
-CPU = torch.device("cpu")
 FAST_REGRESSION = regression_g2.TIERS[Tier.FAST].data
 
 
@@ -69,7 +70,7 @@ def test_delta_per_seed_and_its_interval_by_hand():
     inside, outside = [0.1, 0.2, 0.3, None], [0.1, 0.3, 0.5, 0.4]
     delta = report.differences(inside, outside)
     assert delta[:3] == pytest.approx([0.0, 0.1, 0.2]) and delta[3] is None
-    summary = core.interval(delta)
+    summary = core.interval_record(delta)
     # Mean 0.1, sample standard deviation 0.1, n = 3: half-width t(0.975, 2) · 0.1 / √3.
     assert summary["defined"] == 3
     assert summary["mean"] == pytest.approx(0.1)
@@ -323,32 +324,23 @@ def test_the_adapter_returns_the_named_split_without_changing_the_data():
     assert g5.split_of(data, "ood").first(None) == ood
     with pytest.raises(ValueError, match="unknown split"):
         g5.split_of(data, "validation")
-    text = make_text_data(TEXT_CORPUS, None, text_lm.TIERS[Tier.FAST].sequence_length)
-    with pytest.raises(ValueError, match="no ood split"):
-        g5.split_of(text, "ood")
 
 
-def regression_checkpoint(directory, model="ebt_mse", seed=0):
-    candidate = regression_g2.search_space(model, Tier.FAST)[0]
-    result, _, trained = regression_g2.run(candidate, Tier.FAST, seed, CPU, with_test=True)
-    path = checkpoint_path(directory, model, seed)
-    save_checkpoint(path, trained, code_fingerprint("regression_g2"), result)
-    return path
-
-
-def test_the_regression_curve_is_measured_on_the_out_of_distribution_split(tmp_path):
-    path = regression_checkpoint(tmp_path)
+def test_the_regression_curve_is_measured_on_the_out_of_distribution_split(
+    regression_checkpoints, tmp_path
+):
+    path = regression_checkpoints.copy(tmp_path, "ebt_mse")[0]
     measured = g5.regression_curve(path, CPU, "ood", None)
     data = regression_g2.make_data(FAST_REGRESSION, regression_g2.DATA_SEED)
     assert measured["split"] == {"name": "ood", "rows": len(data.ood)}
     assert measured["x_range"][0] > 4 and measured["x_range"][1] <= 9
     # The G3 function of inference_regression on the out-of-distribution rows, computed here.
-    setup = regression_g2.restore(path, CPU)
-    expected = inference_regression.regression_g3(setup, data.ood, data.init_std, 0, CPU)
+    setup, _ = regression_g2.restore(path, CPU)
+    expected = inference_regression.g3_curve(setup, data.ood, data.init_std, 0, CPU)
     assert measured["g3"] == expected
     # The same function on the test split gives the G3 of the existing evaluation, and differs.
     on_test = g5.regression_curve(path, CPU, "test", None)["g3"]
-    existing = inference_regression.evaluate(path, CPU, None, None)["g3"]
+    existing = inference_regression.evaluate(path, CPU, None)["g3"]
     assert on_test == existing
     assert on_test["branch_distance"] != measured["g3"]["branch_distance"]
 
@@ -386,10 +378,11 @@ def test_the_text_curve_is_measured_on_the_out_of_distribution_block(text_checkp
     measured = g5.text_curve(path, CPU, data, "ood", None)
     assert measured["split"] == {"name": "ood", "rows": len(data.ood)}
     assert measured["g3"]["positions"] == data.ood.target.numel()
-    model, loop = text_lm.restore(path, CPU)
+    model, loop, _ = text_lm.restore(path, CPU)
     batch = text_lm.TIERS[Tier.FAST].eval_batch
-    assert measured["g3"] == g5.text_g3(model, loop, data.ood, batch, 0, CPU)
-    on_test = g5.text_g3(model, loop, data.test, batch, 0, CPU)
+    expected = inference_text.g3_curve(model, loop, data.ood, batch, 0, CPU)
+    assert measured["g3"] == {**expected, "positions": data.ood.target.numel()}
+    on_test = inference_text.g3_curve(model, loop, data.test, batch, 0, CPU)
     assert measured["g3"]["bpc"] != on_test["bpc"]
 
 
@@ -399,52 +392,46 @@ def test_the_noise_level_and_seed_are_applied():
         alpha = alpha_bar(level)
         noise = torch.randn(clean.shape, generator=torch.Generator().manual_seed(seed))
         expected = math.sqrt(alpha) * clean + math.sqrt(1 - alpha) * noise
-        assert torch.allclose(g5.noisy_images(clean, level, seed), expected, rtol=0, atol=1e-6)
-    # The training level and test seed reproduce the noisy test images of the final runs.
-    reproduced = g5.noisy_images(
-        clean, mnist_denoising.NOISE_LEVEL, mnist_denoising.TEST_NOISE_SEED
-    )
+        noisy = mnist_denoising.fixed_noise(clean, seed, level)
+        assert torch.allclose(noisy, expected, rtol=0, atol=1e-6)
+    # The training level of the final runs is 0.1 (method.md 17.2), and fixed_noise without a
+    # level gives the images at that level, so the in-distribution images are those of the
+    # final runs.
+    assert mnist_denoising.NOISE_LEVEL == 0.1
+    seed = mnist_denoising.TEST_NOISE_SEED
     assert torch.equal(
-        reproduced, mnist_denoising.fixed_noise(clean, mnist_denoising.TEST_NOISE_SEED)
+        mnist_denoising.fixed_noise(clean, seed),
+        mnist_denoising.fixed_noise(clean, seed, mnist_denoising.NOISE_LEVEL),
     )
 
 
 def test_the_noise_scale_grows_with_the_level():
     clean = torch.zeros(64, 1, 28, 28)
     for level, scale in ((0.15, 0.4600), (0.2, 0.5833), (0.3, 0.7773)):
-        noisy = g5.noisy_images(clean, level, g5.MNIST_LEVELS[level])
+        noisy = mnist_denoising.fixed_noise(clean, g5.MNIST_LEVELS[level], level)
         assert noisy.std().item() == pytest.approx(scale, rel=0.01)
     assert g5.MNIST_LEVELS == {0.15: 40_002, 0.2: 40_003, 0.3: 40_004}
     assert g5.PRIMARY_LEVEL == 0.2
 
 
-@pytest.fixture(scope="module")
-def mnist_checkpoint(tmp_path_factory):
-    directory = tmp_path_factory.mktemp("mnist")
-    data = synthetic_images()
-    candidate = mnist_denoising.search_space("ebt", Tier.FAST)[0]
-    result, _, trained = mnist_denoising.run(candidate, Tier.FAST, 0, CPU, True, data)
-    path = checkpoint_path(directory, "ebt", 0)
-    save_checkpoint(path, trained, code_fingerprint("mnist_denoising"), result)
-    return path, data
-
-
 def test_mnist_curve_at_training_level_equals_existing_evaluation(mnist_checkpoint):
     """The mnist curve at the training level equals the existing evaluation."""
-    path, data = mnist_checkpoint
+    path, data, _ = mnist_checkpoint
     existing = inference_mnist.evaluate(path, CPU, data, None)["g3"]
     at_training = g5.mnist_curve(path, CPU, data, 0.1, mnist_denoising.TEST_NOISE_SEED, None)
     assert at_training["g3"]["psnr"] == existing["psnr"]
 
 
 def test_the_mnist_curve_uses_the_given_noise_level(mnist_checkpoint):
-    path, data = mnist_checkpoint
+    path, data, _ = mnist_checkpoint
     measured = g5.mnist_curve(path, CPU, data, 0.2, 40_003, None)
     assert measured["split"]["noise_level"] == 0.2 and measured["split"]["noise_seed"] == 40_003
-    model, loop = mnist_denoising.restore(path, CPU)
-    noisy = g5.noisy_images(data.test.target, 0.2, 40_003)
+    model, loop, _ = mnist_denoising.restore(path, CPU)
+    noisy = mnist_denoising.fixed_noise(data.test.target, 40_003, 0.2)
     batch = mnist_denoising.TIERS[Tier.FAST].eval_batch
-    assert measured["g3"] == g5.mnist_g3(model, loop, data.test.target, noisy, batch, CPU)
+    assert measured["g3"] == inference_mnist.g3_curve(
+        model, loop, data.test.target, noisy, batch, CPU
+    )
     at_training = g5.mnist_curve(path, CPU, data, 0.1, mnist_denoising.TEST_NOISE_SEED, None)
     assert measured["g3"]["psnr"][0] < at_training["g3"]["psnr"][0]  # more noise, lower PSNR
 
@@ -463,17 +450,22 @@ def test_the_g5_fingerprint_is_its_own_and_covers_the_task_modules():
     assert code_fingerprint("inference_g5") != code_fingerprint("inference_regression")
 
 
-def test_results_are_written_skipped_and_stale_on_another_split(tmp_path):
+def test_results_are_written_skipped_and_stale_on_another_split(regression_checkpoints, tmp_path):
     checkpoints, output = tmp_path / "checkpoints", tmp_path / "out"
-    regression_checkpoint(checkpoints)
+    regression_checkpoints.copy(checkpoints, "ebt_mse")[0]
+    arguments = ["--tier", "fast", "--device", "cpu", "--output", str(output),
+                 "--checkpoints", str(checkpoints)]  # fmt: skip
+    args = cli.experiment_parser(g5.EXPERIMENT, "test").parse_args(arguments)
+    paths = cli.run_paths(args, g5.TASKS["regression"].experiment, Path("unused"))
+    assert (paths.checkpoints, paths.results) == (checkpoints, output)
     summaries = g5.run_task(
         "regression",
         Tier.FAST,
         CPU,
+        paths.checkpoints,
+        paths.results,
         ["ebt_mse"],
         [0],
-        checkpoints=checkpoints,
-        output=output,
         rows=32,
     )
     stored = read_json(output / "ebt_mse-seed0.json")
@@ -488,10 +480,10 @@ def test_results_are_written_skipped_and_stale_on_another_split(tmp_path):
         "regression",
         Tier.FAST,
         CPU,
+        paths.checkpoints,
+        paths.results,
         ["ebt_mse"],
         [0],
-        checkpoints=checkpoints,
-        output=output,
         rows=32,
     )
     assert (output / "ebt_mse-seed0.json").read_bytes() == before  # skipped
@@ -500,10 +492,10 @@ def test_results_are_written_skipped_and_stale_on_another_split(tmp_path):
             "regression",
             Tier.FAST,
             CPU,
+            paths.checkpoints,
+            paths.results,
             ["ebt_mse"],
             [0],
-            checkpoints=checkpoints,
-            output=output,
             rows=16,
         )
     write_json(output / "ebt_mse-seed0.json", {**stored, "settings": {"name": "test"}})
@@ -512,12 +504,29 @@ def test_results_are_written_skipped_and_stale_on_another_split(tmp_path):
             "regression",
             Tier.FAST,
             CPU,
+            paths.checkpoints,
+            paths.results,
             ["ebt_mse"],
             [0],
-            checkpoints=checkpoints,
-            output=output,
             rows=32,
         )
+
+
+def test_every_mnist_level_is_checked_before_any_is_evaluated(mnist_checkpoint, monkeypatch):
+    """A summary.json of other code at the last level stops the run before the first level is
+    evaluated: the output directory is unchanged."""
+    path, data, _ = mnist_checkpoint
+    output = path.parent.parent / "out"
+    stale = g5.level_directory(output, max(g5.MNIST_LEVELS)) / "summary.json"
+    write_json(stale, {"code_fingerprint": "other code"})
+    before = {p.relative_to(output): p.read_bytes() for p in output.rglob("*") if p.is_file()}
+    monkeypatch.setattr(g5.inference_mnist, "load", lambda tier, directory: data)
+    with pytest.raises(runner.StaleResultsError, match="replace-other-code") as raised:
+        g5.run_task("mnist", Tier.FAST, CPU, path.parent, output, seeds=[0], rows=4)
+    assert str(stale) in str(raised.value)
+    after = {p.relative_to(output): p.read_bytes() for p in output.rglob("*") if p.is_file()}
+    assert after == before
+    assert sorted(p.name for p in output.iterdir()) == ["noise-0.3"]
 
 
 G5_FINGERPRINT = code_fingerprint("inference_g5")
@@ -526,6 +535,7 @@ G5_FINGERPRINT = code_fingerprint("inference_g5")
 def fake(seed, values, metric="branch_distance", sha="a", settings=None, **extra):
     return {
         "seed": seed,
+        "experiment": "inference_g5",
         "code_fingerprint": G5_FINGERPRINT,
         "test_rows_limit": None,
         "settings": settings or {"name": "ood"},
@@ -534,6 +544,13 @@ def fake(seed, values, metric="branch_distance", sha="a", settings=None, **extra
         "g3": {"steps": list(core.STEP_GRID), metric: values},
         **extra,
     }
+
+
+def fake_g3(seed, values, metric="branch_distance", **extra):
+    """An in-distribution G3 result, as inference_g3_g4 writes it."""
+    return fake(
+        seed, values, metric, experiment="inference_g3_g4", code_fingerprint="g3 code", **extra
+    )
 
 
 def curve(first, trained, last):
@@ -550,7 +567,8 @@ def write_regression(results, inside_last=(0.4,) * 5, outside_last=(0.4, 0.3, 0.
     for model in REGRESSION_MODELS:
         for seed in range(5):
             write_json(
-                inside / f"{model}-seed{seed}.json", fake(seed, curve(0.8, 0.6, inside_last[seed]))
+                inside / f"{model}-seed{seed}.json",
+                fake_g3(seed, curve(0.8, 0.6, inside_last[seed])),
             )
             write_json(
                 outside / f"{model}-seed{seed}.json",
@@ -621,10 +639,15 @@ def test_a_missing_in_distribution_file_is_an_error(tmp_path):
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        ({"code_fingerprint": "other code"}, "not from the current inference_g5 code"),
+        ({"code_fingerprint": "other code"}, "more than one fingerprint"),
+        ({"experiment": "inference_g3_g4"}, "is not an inference_g5 result"),
         ({"test_rows_limit": 64}, "limited to 64 rows"),
         ({"settings": {"name": "test"}}, "has settings"),
         ({"checkpoint": {"path": "x.pt", "sha256": "b" * 64}}, "different checkpoints"),
+        (
+            {"checkpoint": {"path": "seed1.pt", "sha256": "a" * 64, "code_fingerprint": "x"}},
+            "different checkpoints",
+        ),
     ],
 )
 def test_a_stale_limited_or_mismatched_g5_file_is_an_error_naming_it(tmp_path, change, message):
@@ -637,6 +660,70 @@ def test_a_stale_limited_or_mismatched_g5_file_is_an_error_naming_it(tmp_path, c
     assert "ebt_regularized-seed1.json" in str(raised.value)
 
 
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"test_rows_limit": 10}, "limited to 10 rows"),
+        ({"code_fingerprint": "other code"}, "the G3 files carry more than one fingerprint"),
+        ({"experiment": "inference_g5"}, "is not an inference_g3_g4 result"),
+    ],
+)
+def test_a_limited_or_mixed_g3_file_is_an_error_naming_it(tmp_path, change, message):
+    results = tmp_path / "results"
+    inside, _ = write_regression(results)
+    path = inside / "ebt_mse-seed2.json"
+    write_json(path, {**read_json(path), **change})
+    with pytest.raises(report.G5ReportError, match=message) as raised:
+        report.task_report(results, "regression", "full")
+    assert "ebt_mse-seed2.json" in str(raised.value)
+
+
+def test_the_report_accepts_g5_files_of_any_one_fingerprint_not_only_the_current_code(tmp_path):
+    """The published files come from older code: one fingerprint shared by every G5 file is
+    required, not the current one."""
+    results = tmp_path / "results"
+    _, outside = write_regression(results)
+    for path in outside.glob("*-seed*.json"):
+        write_json(path, {**read_json(path), "code_fingerprint": "older code"})
+    assert report.task_report(results, "regression", "full")["comparisons"]
+
+
+def run_main(monkeypatch, results, *tasks) -> int:
+    """`g5_report.main` from the repository root on `results` for `tasks`."""
+    monkeypatch.chdir(Path(__file__).resolve().parents[1])
+    argv = ["g5_report", "--results", str(results), "--tasks", *tasks]
+    monkeypatch.setattr("sys.argv", argv)
+    return report.main()
+
+
+def test_main_refuses_tasks_of_different_fingerprints_and_writes_nothing(
+    tmp_path, monkeypatch, capsys
+):
+    """Each task's files share one fingerprint, but the two tasks differ: nothing is written."""
+    results = tmp_path / "results"
+    write_text(results)
+    _, outside = write_regression(results)
+    for path in outside.glob("*-seed*.json"):
+        write_json(path, {**read_json(path), "code_fingerprint": "older code"})
+    assert report.task_report(results, "regression", "full")["comparisons"]
+    assert run_main(monkeypatch, results, "regression", "text") == 1
+    error = capsys.readouterr().err
+    assert "every task: the G5 files carry more than one fingerprint" in error
+    assert "older code: " in error and f"{G5_FINGERPRINT}: " in error
+    assert not list(results.rglob("g5.json")) and not list(results.rglob("table.md"))
+
+
+def test_main_writes_every_task_of_one_fingerprint(tmp_path, monkeypatch):
+    results = tmp_path / "results"
+    write_text(results)
+    write_regression(results)
+    assert run_main(monkeypatch, results, "regression", "text") == 0
+    assert sorted(p.relative_to(results).as_posix() for p in results.rglob("g5.json")) == [
+        "regression/g5/full/g5.json",
+        "text/g5/full/g5.json",
+    ]
+
+
 MNIST_LAST = {0.15: 18.0, 0.2: 23.0, 0.3: 21.0}
 """PSNR after 64 steps out of distribution per level: only 0.2 improves on the 22.0 of step 1,
 so each level gives another outcome and the primary one can be told from the others."""
@@ -645,9 +732,9 @@ so each level gives another outcome and the primary one can be told from the oth
 def write_mnist(results, levels=tuple(g5.MNIST_LEVELS)):
     inside = results / "mnist" / "g3_g4" / "full"
     for seed in range(5):
-        write_json(inside / f"ebt-seed{seed}.json", fake(seed, curve(27.0, 27.5, 20.0), "psnr"))
+        write_json(inside / f"ebt-seed{seed}.json", fake_g3(seed, curve(27.0, 27.5, 20.0), "psnr"))
         for level in levels:
-            settings = report.expected_settings("mnist", level)
+            settings = g5.TASKS["mnist"].split(level)
             directory = g5.level_directory(results / "mnist" / "g5" / "full", level)
             values = curve(22.0, 22.5, MNIST_LAST[level] + seed * 0.1)
             write_json(
@@ -675,7 +762,7 @@ def test_an_mnist_file_of_another_level_is_an_error(tmp_path):
     results = tmp_path / "results"
     write_mnist(results)
     path = g5.level_directory(results / "mnist" / "g5" / "full", 0.2) / "ebt-seed4.json"
-    write_json(path, {**read_json(path), "settings": report.expected_settings("mnist", 0.15)})
+    write_json(path, {**read_json(path), "settings": g5.TASKS["mnist"].split(0.15)})
     with pytest.raises(report.G5ReportError, match=r"mnist ebt level 0\.2 seed 4: .*has settings"):
         report.task_report(results, "mnist", "full")
 
@@ -687,10 +774,10 @@ def test_a_missing_mnist_level_is_an_error_naming_the_level(tmp_path):
         report.task_report(results, "mnist", "full")
 
 
-def test_the_expected_settings_are_those_inference_g5_records():
-    assert report.expected_settings("regression", None) == {"name": "ood"}
-    assert report.expected_settings("text", None) == {"name": "ood"}
-    assert report.expected_settings("mnist", 0.2) == {
+def test_the_split_settings_of_each_task():
+    assert g5.TASKS["regression"].split(None) == {"name": "ood"}
+    assert g5.TASKS["text"].split(None) == {"name": "ood"}
+    assert g5.TASKS["mnist"].split(0.2) == {
         "name": "test",
         "noise_level": 0.2,
         "noise_seed": 40_003,
@@ -724,7 +811,7 @@ def test_an_mnist_file_with_another_noise_seed_is_an_error(tmp_path):
     results = tmp_path / "results"
     write_mnist(results)
     path = g5.level_directory(results / "mnist" / "g5" / "full", 0.2) / "ebt-seed2.json"
-    settings = {**report.expected_settings("mnist", 0.2), "noise_seed": 40_002}
+    settings = {**g5.TASKS["mnist"].split(0.2), "noise_seed": 40_002}
     write_json(path, {**read_json(path), "settings": settings})
     with pytest.raises(report.G5ReportError, match=r"mnist ebt level 0\.2 seed 2: .*has settings"):
         report.task_report(results, "mnist", "full")
@@ -738,7 +825,7 @@ def write_text(results):
         for seed in range(5):
             write_json(
                 inside / f"{model}-seed{seed}.json",
-                fake(seed, curve(2.4, 2.35, 2.3 + seed * 0.001), "bpc"),
+                fake_g3(seed, curve(2.4, 2.35, 2.3 + seed * 0.001), "bpc"),
             )
             write_json(
                 outside / f"{model}-seed{seed}.json",

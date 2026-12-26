@@ -6,24 +6,24 @@ import pytest
 import torch
 from torch import Tensor, nn
 
-from ebt.config import InferenceConfig, ThinkingConfig
-from ebt.core.energy import EnergyModel
-from ebt.inference.annealed import (
+from equipoise.compute.cost import parameter_count
+from equipoise.config import InferenceConfig, ThinkingConfig
+from equipoise.energy.energy import EnergyModel
+from equipoise.inference.annealed import (
     CLIP,
     LATER_STEP_FACTOR,
     LandscapeSteps,
     accept_lower_step,
     annealed_sample,
 )
-from ebt.models.ired import (
+from equipoise.models.ired import (
     LandscapeEnergy,
     OnLandscape,
     cosine_schedule,
     landscape_context,
     sinusoidal_embedding,
 )
-from ebt.models.mlp import parameter_count
-from ebt.training.ired import IREDObjective, denoising_loss
+from equipoise.training.ired import IREDObjective, denoising_loss
 from support import float64_loop
 
 
@@ -192,7 +192,7 @@ def test_sampler_clamps_and_rescales_between_landscapes():
 def test_objective_loss_is_finite_and_counts_its_passes():
     model = LandscapeEnergy(1, 1, hidden=6, embedding=4, time=4)
     objective = IREDObjective(model, LandscapeSteps(cosine_schedule(10)))
-    from ebt.training.batch import Batch
+    from equipoise.data.batch import Batch
 
     generator = torch.Generator().manual_seed(6)
     batch = Batch(torch.randn(16, 1, generator=generator), torch.randn(16, 1, generator=generator))

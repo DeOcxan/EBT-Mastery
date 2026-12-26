@@ -2,8 +2,8 @@
 
 import torch
 
-from ebt.config import RegressionDataConfig
-from ebt.tasks.regression import make_data
+from equipoise.data.config import RegressionDataConfig
+from equipoise.tasks.regression import make_data
 
 CONFIG = RegressionDataConfig(train_size=4000, validation_size=500, test_size=600, ood_size=300)
 

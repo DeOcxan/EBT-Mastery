@@ -7,15 +7,16 @@ from dataclasses import replace
 import pytest
 import torch
 
-from ebt.config import InferenceConfig, ThinkingConfig, TrainingMode
-from ebt.core.thinking import ThinkingLoop
-from ebt.models.causal_attention import rotary, stream_positions, two_stream_mask
-from ebt.models.text_transformer import (
+from equipoise.config import (
     STEP_TOKENS,
-    CausalTransformer,
-    TextEnergy,
+    InferenceConfig,
     TextTransformerConfig,
+    ThinkingConfig,
+    TrainingMode,
 )
+from equipoise.energy.thinking import ThinkingLoop
+from equipoise.models.causal_attention import rotary, stream_positions, two_stream_mask
+from equipoise.models.text_transformer import CausalTransformer, TextEnergy
 
 VOCABULARY, LENGTH = 11, 7
 CONFIG = TextTransformerConfig(vocabulary=VOCABULARY, dim=64, depth=2, layout="full")

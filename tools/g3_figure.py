@@ -16,14 +16,17 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-from ebt.results import read_json
-from tools.palette import COLORS, GRID, MUTED, SURFACE, TEXT
+from equipoise.experiments import inference_mnist, inference_regression, inference_text
+from equipoise.experiments.cli import require_repository_root
+from equipoise.results import read_json
+from tools.palette import COLORS, MUTED, SURFACE, TEXT
+from tools.report_common import style
 
 TASKS = ("text", "mnist", "regression")
 MODELS = {
-    "text": ("ebt",),
-    "mnist": ("ebt",),
-    "regression": ("ebt_mse", "ebt_contrastive", "ebt_combined", "ebt_regularized"),
+    "text": inference_text.TASK.models,
+    "mnist": inference_mnist.TASK.models,
+    "regression": tuple(inference_regression.G3_MODELS),
 }
 LABELS = {
     ("text", "ebt"): "text EBT, S2",
@@ -118,11 +121,7 @@ def plot(data: dict[str, list[dict]], path: Path) -> None:
 def draw(data: dict[str, list[dict]], path: Path) -> None:
     figure, axes = plt.subplots(1, len(TASKS), figsize=(16, 5.4), facecolor=SURFACE)
     for axis, task in zip(axes, TASKS, strict=True):
-        axis.set_facecolor(SURFACE)
-        axis.grid(color=GRID, linewidth=0.6)
-        axis.set_axisbelow(True)
-        for spine in ("top", "right"):
-            axis.spines[spine].set_visible(False)
+        style(axis)
         trained = set()
         for entry in data[task]:
             key = (task, entry["model"])
@@ -193,6 +192,7 @@ def main() -> None:
     parser.add_argument("--results", type=Path, default=Path("results"))
     parser.add_argument("--output", type=Path, default=None)
     arguments = parser.parse_args()
+    require_repository_root()
     output = arguments.output or arguments.results / "g3_steps.png"
     plot(curves(arguments.results), output)
     print(output)

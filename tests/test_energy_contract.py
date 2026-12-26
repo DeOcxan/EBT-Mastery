@@ -3,8 +3,8 @@
 import pytest
 import torch
 
-from ebt.config import InferenceConfig, ThinkingConfig
-from ebt.core.energy import EnergyModel
+from equipoise.config import InferenceConfig, ThinkingConfig
+from equipoise.energy.energy import EnergyModel
 from support import TanhEnergy, float64_loop
 
 

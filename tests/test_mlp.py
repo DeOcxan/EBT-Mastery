@@ -2,8 +2,9 @@
 
 import torch
 
-from ebt.config import InferenceConfig, MLPConfig, ThinkingConfig
-from ebt.models.mlp import MLPEnergy, MLPRegressor, parameter_count
+from equipoise.compute.cost import parameter_count
+from equipoise.config import InferenceConfig, MLPConfig, ThinkingConfig
+from equipoise.models.mlp import MLPEnergy, MLPRegressor
 from support import float64_loop
 
 CONFIG = MLPConfig(widths=(64, 64))

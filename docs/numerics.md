@@ -15,6 +15,13 @@ Sources (PyTorch pages for version 2.15, the version pinned in `requirements.txt
 - [S6] PyTorch, Type Info: <https://docs.pytorch.org/docs/2.15/type_info.html>
 - [S7] Wikipedia, Single-precision floating-point format:
   <https://en.wikipedia.org/wiki/Single-precision_floating-point_format>
+- [S8] NVIDIA, cuBLAS documentation for CUDA Toolkit 13.2 Update 2 (the toolkit of the pinned
+  PyTorch wheel), section 2.1.4, "Results Reproducibility":
+  <https://docs.nvidia.com/cuda/archive/13.2.2/cublas/index.html> ([cuBLAS reproducibility] in
+  [design.md, References](design.md#references))
+- [S9] PyTorch, CUDA semantics, "TensorFloat-32 (TF32) on Ampere (and later) devices":
+  <https://docs.pytorch.org/docs/2.15/notes/cuda.html>, and CUDA Environment Variables:
+  <https://docs.pytorch.org/docs/2.15/cuda_environment_variables.html>
 
 The floating-point formats are defined by IEEE 754-2019, Standard for Floating-Point Arithmetic.
 
@@ -36,7 +43,9 @@ about 16 [S1].
 |---|---|---|
 | Gradient checks against finite differences (`tests/test_gradients.py`, `tests/test_truncation.py`) | float64 on CPU | PyTorch's own gradient checker states "The default values are designed for input of double precision" [S5]. A central difference with step h has a rounding error of order ε/h. With h = 1e-6 this is about 1e-10 in float64, and in float32 it would be about 0.1, so the tests' 1e-6 relative tolerance is only meaningful in float64. |
 | Training and evaluation of the experiments | float32, on CPU or MPS | MPS has no float64: "The MPS backend does not support torch.float64 (torch.double) or torch.complex128 (torch.cdouble) because Metal Shading Language has no double type" [S2]. float32 is used on CPU as well, so that results are comparable across the two devices. |
+| Training, evaluation and timing of v1.1 on an NVIDIA GPU (method.md section 26.12) | float32 on CUDA, strict: every `fp32_precision` setting "ieee" (TF32 off for matrix products and for cuDNN), deterministic algorithms | strict float32 as on the CPU and MPS (method.md D14); cuDNN allows TF32 by default, so it is switched off explicitly, through PyTorch 2.15's `fp32_precision` settings only, since "we do not support to use mix of old and new settings" [S9], and a TF32 override in the environment (TORCH_ALLOW_TF32_CUBLAS_OVERRIDE, NVIDIA_TF32_OVERRIDE) is refused [S9, S8]; deterministic algorithms (`torch.use_deterministic_algorithms(True)`, `cudnn.benchmark = False`, `cudnn.deterministic = True`) [S3] and CUBLAS_WORKSPACE_CONFIG=:4096:8 [S8], applied by `runtime/device.py: select_device` before any work and recorded with every run and timing. |
 | Comparisons of MPS results with CPU results (`tests/test_mps.py`) | float32 on both | The comparison is only meaningful at a common precision, and MPS supports float32 only [S2]. |
+| Categorical draw of generated text (method.md sections 18.5 and 25.2) | float64 on CPU | 32-bit floating-point precision makes categorical sampling inaccurate ([FHS] in design.md, References), and MPS has no float64 [S2]: the logits are moved to the CPU and converted to float64 before the softmax and the draw. |
 
 ## Why results from different devices are compared with a tolerance
 
@@ -58,7 +67,27 @@ Two consequences for this project:
    comparison uses a tolerance.
 2. A batched computation is compared with per-example computations with a tolerance, even on
    one device. The energy-contract tests (`tests/test_energy_contract.py`, `tests/test_mlp.py`)
-   use 1e-14 in float64 for this reason, not exact equality.
+   use 1e-14 in float64 for this reason, not exact equality. So does the key-value cache of the
+   causal transformer (`tests/test_kv_cache.py`; method.md section 25.6), decided 26 November
+   2026: a one-row attention product rounds differently from the same row of the full product,
+   and the largest difference measured between the cached and the uncached logits in float64 on
+   the CPU is 3.8e-15. The rule applies to one computation. For the EBT's optimized generation
+   (method.md section 25.6), decided 27 November 2026, it is applied per thinking step: one step
+   of the optimized path from the reference's candidate equals the reference's next step within
+   1e-14 in float64 on the CPU. Over a trajectory each thinking step starts from the previous
+   step's rounded result, so the rounding compounds with the steps: the largest absolute
+   difference of the newest position's logits, measured on the CPU of macOS on arm64 (Apple
+   silicon) with torch 2.15.0 in the cases of `tests/test_ebt_generation.py` (both layouts), was
+   3.8e-15, 1.1e-14, 1.6e-14, 1.6e-14 and 2.9e-13 at 1, 2, 3, 4 and 8 steps (27 November 2026).
+   At the evaluated 4 steps the logits and energies are
+   compared within 1e-12, and the drawn characters must be identical
+   (`tests/test_ebt_generation.py`); the own score is computed from the finished sequence by one
+   code path for both, so identical characters give identical own scores. The largest per-step
+   difference measured is 4.5e-15 on macOS arm64 and 9.8e-15 on Linux x86, the latter within 2%
+   of the 1e-14 tolerance. The
+   autoregressive sampler with and without its key-value cache draws identical characters, and
+   its scores (negative log-likelihoods from the logits) agree within 1e-14, measured at most
+   1.3e-15 (`tests/test_kv_cache.py`).
 
 ## Tolerance policy
 
@@ -79,7 +108,8 @@ Two consequences for this project:
 The MPS tests of the test MLP energy (`tests/test_mps.py`: float32 parameter gradients of a
 three-step training trajectory in S1, S2 and full unroll) use the float32 defaults of
 `assert_close`. Their measured differences are not recorded in a file of this repository, so no
-values are given here.
+values are given here. The MPS checks (the tests marked `mps`) run only on a machine with MPS, so
+they are local checks: continuous integration runs on Linux and skips them.
 
 Text EBT gradients. The S2 parameter gradients of the small causal text EBT
 (`tests/test_mps.py: test_mps_text_energy_s2_gradients_match_cpu`; three thinking steps through
@@ -114,11 +144,59 @@ python -m tools.mps_text_gradients decide results/text/measurements-2026-11-21/m
 and `tests/test_recorded_measurements.py` checks that it gives float32 rounding and
 atol = 7.2e-5.
 
+### Tolerances in use
+
+Every test states its own tolerance; these are the rules behind them.
+
+| Comparison | Tolerance | Where |
+|---|---|---|
+| MPS against CPU, float32 | `assert_close` defaults: rtol 1.3e-6, atol 1e-5 | `tests/test_mps.py` |
+| MPS against CPU, text EBT S2 gradients | atol 7.2e-5 from the measurement above, default rtol | `tests/test_mps.py` |
+| W1 checks on MPS and on CUDA, float32 against float64 values | rtol 1e-5, atol 1e-6 (method.md section 27.3) | `tests/test_w1.py` |
+| one computation batched or cached against per example or uncached, float64 on the CPU | 1e-14 absolute | energy contract, MLP, key-value cache logits, autoregressive sampler scores, one EBT thinking step |
+| EBT optimized generation over 4 steps, float64 on the CPU | 1e-12 absolute; characters identical | `tests/test_ebt_generation.py` |
+| analytic gradient against central finite differences, float64 | 1e-6 relative | `tests/test_gradients.py`, `tests/test_truncation.py` |
+| hand-derived values, float64 | 1e-12 absolute | the tests of each formula |
+| regenerated v1.0 reports against the committed files | same type, floats within 1e-12 relative, text exact | `tests/test_published_reports.py` |
+| v1.0 inputs under `results/` | SHA-256 equal to the manifest | `tests/test_published_reports.py` |
+| `student_t_cdf` and `student_t_ppf` against scipy 1.18.1 | 1e-12 relative | `tests/test_statistics_v11.py` |
+| noncentral t and power against scipy 1.18.1 | 1e-9 relative | `tests/test_statistics_v11.py` |
+| outputs of the v1.0 `student_t_quantile` | exact | `tests/test_statistics_v11.py` |
+| analytic FLOP counts against FlopCounterMode | exact | `tests/test_flops.py`, `tests/test_generation_flops.py` |
+| M5's analytic counts against FlopCounterMode at the M1 sizes | exact | `tools/v11_budget/flops.py` |
+| v1.1 reports and figures regenerated from their records | byte for byte | `tests/test_text8_report.py`, `tests/test_published_reports.py` |
+
+## Three v1.1 computations in floating point
+
+- The interpolation in log FLOPs (method.md section 22.5;
+  `statistics.sensitivity.log_flop_interpolation`) is float64 arithmetic on the natural log of
+  the FLOPs, v_i + (v_{i+1} − v_i) · (ln F − ln m_i) / (ln m_{i+1} − ln m_i). At a mark it returns
+  that mark's value exactly, by comparison before any arithmetic, so no rounding of the logs
+  enters a value at a mark; between marks its error is a few units in the last place of the
+  values. A budget equal to an end mark is inside; one above it by any amount, even one unit in
+  the last place, is outside and not measured. The tipping point bisects in ln multiplier to a
+  resolution of 10⁻³ (about 0.1%), far above float64's resolution. An endpoint positioned at its
+  mark under the multiplier 1 is 1.0 · `mark_flops`, exact in float64 for any mark below 2⁵³
+  FLOPs, so the interpolation returns its value exactly and the multiplier 1 reproduces C1; under
+  D.5 and without the replayed rows the position is the recounted integer times the float64
+  ratio `mark_flops` / `flops_reached`, within a few units in the last place.
+- The error of a latency percentile (design.md section 4.5): the count of timed calls for the
+  90th percentile within a margin m of its rank at confidence c is ⌈z² p (1 − p) / m²⌉
+  (`metrics.latency.repeats_for_percentile`), 23 886 at p = 0.9, m = 0.005 and c = 0.99. The
+  percentile itself is NumPy's default (linear between order statistics) of the float64 seconds of
+  `time.perf_counter`, read after a device synchronization; the margin bounds the error of the
+  percentile's rank, not of the time, whose spread M6 measures (ten timings, their medians and
+  90th percentiles against the 10% floor).
+- The warm-up floor ⌈2 / (1 − β2)⌉ (method.md section 23.2; `training.warmup.warmup_floor`) is
+  computed in exact rational arithmetic on the decimal β2 is written as (`Fraction(repr(β2))`):
+  in binary floating point 2 / (1 − 0.999) is 1999.999999999998, whose ceiling would be right
+  only by accident, and 2 / (1 − 0.999999999999) is 1.99982e12, not 2e12.
+
 ## Reproducibility
 
 - Seeding. "You can use torch.manual_seed() to seed the RNG for all devices (both CPU and
-  CUDA)" [S3]. `src/ebt/runtime/seeding.py: seed_everything` does this. Every other random draw
-  in the experiments (data, batch order, initial candidates, thinking noise, replay sampling)
+  CUDA)" [S3]. `src/equipoise/runtime/seeding.py: seed_everything` does this. Every other random
+  draw in the experiments (data, batch order, initial candidates, thinking noise, replay sampling)
   comes from an explicit `torch.Generator` with its own seed. Python's `random` module and NumPy's
   random generator are not used.
 - Limits. "Completely reproducible results are not guaranteed across PyTorch releases,
@@ -126,13 +204,34 @@ atol = 7.2e-5.
   only for a fixed torch version on one platform.
 - CPU: exact. With the same seed on CPU, a run writes a byte-identical result file
   (`tests/test_training.py: test_same_seed_on_cpu_gives_an_identical_result_file`).
-- MPS: not bit-reproducible. No exactness is claimed or tested for MPS runs. The tolerances
-  above cover the parameter gradients of short trajectories (three thinking steps) against the
-  CPU, not whole training runs of thousands of steps, so a training run repeated on MPS can give
-  different numbers. The float32 errors measured above (normwise relative 2.55e-6 to 3.90e-6 for
-  the text EBT gradients against float64) are far below the seed-to-seed spread of the reported
-  metrics. The
-  confidence intervals in the result tables show that spread, the spread to expect between a
-  rerun and the committed values.
+- MPS: not bit-reproducible. No exactness is claimed or tested for MPS runs. The tolerances above
+  cover the parameter gradients of short trajectories (three thinking steps) against the CPU, and
+  the resume check below covers a resumed short run against an uninterrupted one; they do not cover
+  whole training runs of thousands of steps, so a training run repeated on MPS can give different
+  numbers. The float32 errors measured above (normwise relative 2.55e-6 to 3.90e-6 for the text EBT
+  gradients against float64) are far below the seed-to-seed spread of the reported metrics. The
+  confidence intervals in the result tables show that spread. It is expected to bound the difference
+  between the mean of a rerun and the committed mean; this was not tested.
+- Resumed v1.1 runs on MPS (method.md section 23.4): a resumed run is not bit-identical to the
+  uninterrupted one on MPS. Measured on 26 November 2026 on a run of 16 optimizer steps of a small
+  text EBT in float32 (`tests/test_engine.py`, the model of its CPU tests), over 20 resumes at 4
+  stop points (largest absolute weight 2.63; the largest absolute weight difference of a resumed
+  run against the uninterrupted one: median over the 20 resumes 7.7e-6, maximum 1.32e-5; two
+  uninterrupted runs: maximum 8.5e-6), the differences are of the same order as the
+  run-to-run spread of MPS. The test `test_a_resumed_mps_run_stays_within_the_measured_tolerance`
+  allows 6e-5, the largest measured difference times 4, rounded up. On the CPU the resumed run is
+  bit-identical.
+- CUDA (v1.1, method.md section 26.12): deterministic algorithms, cuDNN's benchmark off and its
+  deterministic mode on [S3], and CUBLAS_WORKSPACE_CONFIG=:4096:8, which "will allow for
+  deterministic behavior even with multiple concurrent streams sharing a single cuBLAS handle"
+  [S8]; PyTorch reads the variable at its first cuBLAS workspace allocation, and `select_device`
+  requires it before CUDA initializes, which is stricter. An operation without a deterministic
+  implementation raises instead of running nondeterministically. cuBLAS gives "the same bit-wise
+  results at every run when executed on GPUs with the same architecture and the same number of
+  SMs" [S8], so exactness is claimed only on one GPU type, with its compute capability and SM
+  count, one torch, CUDA and cuDNN version and one driver, all recorded; the tests marked
+  `cuda` repeat a short training run and compare it bitwise. Every v1.1 run and timing is made
+  on one GPU type, never mixed with MPS or CPU results, by the limit quoted above [S3].
 - Result files record the torch version, the Python version and the platform
-  (`src/ebt/results.py: environment`), so that a rerun can use the same ones.
+  (`src/equipoise/results.py: environment`), so that a rerun can use the same ones; v1.1 records
+  also record the device and its settings (`runtime/device.py: device_settings`).

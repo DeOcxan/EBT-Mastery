@@ -5,9 +5,10 @@ import math
 import pytest
 import torch
 
-from ebt.config import MLPConfig
-from ebt.experiments.regression_g2 import MDN_WIDTHS
-from ebt.models.mdn import (
+from equipoise.compute.cost import parameter_count
+from equipoise.config import MLPConfig
+from equipoise.experiments.regression_g2 import MDN_WIDTHS
+from equipoise.models.mdn import (
     Mixture,
     MixtureDensityNetwork,
     log_density,
@@ -16,7 +17,6 @@ from ebt.models.mdn import (
     negative_log_likelihood,
     sampled_centre,
 )
-from ebt.models.mlp import parameter_count
 
 
 def mixture(weights, means, scales) -> Mixture:

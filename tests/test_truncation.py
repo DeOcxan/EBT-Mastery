@@ -3,8 +3,8 @@
 import pytest
 import torch
 
-from ebt.config import ThinkingConfig, TrainingMode
-from ebt.core.objective import trajectory_loss
+from equipoise.config import ThinkingConfig, TrainingMode
+from equipoise.energy.objective import trajectory_loss
 from support import TanhEnergy, TransformedTanhEnergy, float64_loop
 
 STEPS = 3

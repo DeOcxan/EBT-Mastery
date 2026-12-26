@@ -1,0 +1,50 @@
+# The training configuration of the v1.1 text8 runs at the full tier: every field of
+# `ProtocolConfig` (src/equipoise/experiments/protocol_config.py), read by
+# `experiments/protocol_files.py`. A value open in docs/design.md section 4.9 is written
+# `{ open = N }`, N its item; docs/reproducing.md ("The protocol data files") says how to fill
+# one. Every record of a stage carries the values it depends on, so filling a value makes stale
+# only the records that depend on it; the code fingerprint does not cover this file.
+
+tier = "full"
+context_length = 256          # item 3, owner 2026-11-24
+model = { open = 2 }
+effective_batch = { open = 6 }
+micro_batches = { open = 6 }  # from M1, with item 6
+evaluation_batch = { open = 6 }
+marks = { open = 5 }
+cooldown_fraction = { open = 5 }
+warmup_steps = { open = 7 }   # fixed with item 5 (training/warmup.py)
+beta2 = 0.999                 # Table D.2, method.md 18.4
+weight_decay = 0.01           # method.md 22.1
+gradient_clip = 1.0           # method.md 22.1
+checkpoint_seconds = 1800.0   # owner, 2026-11-27
+validate_every = { open = 5 }
+validation_characters = { open = 5 }
+trial_axes = { open = 7 }
+trial_total = { open = 7 }
+trial_reserve = { open = 7 }
+seeds_per_trial = { open = 7 }
+scoring_mark = { open = 7 }
+tuning_characters = { open = 7 }
+confirmatory_seeds = { open = 1 }
+robustness_seeds = { open = 7 }
+c5_subsets = { open = 5 }
+c7_seeds = { open = 17 }
+c7_divergence_rule = "non_finite"  # item 17, owner 2026-11-29: the engine's non-finite loss
+c7_mark = { open = 22 }
+c7_characters = { open = 22 }
+w5_components = { open = 21 }
+w5_runs = { open = 21 }
+w5_mark = { open = 21 }
+w5_characters = { open = 21 }
+
+# The EBT's S2 thinking of method.md 22.1, the values of v1.0; α is the tuned step size.
+[thinking]
+mode = "s2"
+step_size = 1.0
+step_size_learnable = false
+step_size_jitter = 2.0
+energy_scaled_step = true
+steps_min = 2
+steps_max = 4
+langevin_std = 3.0

@@ -1,0 +1,47 @@
+# The CUDA environment of v1.1 on Linux x86_64 (docs/reproducing.md, "Running v1.1 on an NVIDIA
+# GPU (RunPod)"; docs/method.md section 26.12), installed together with requirements.txt:
+#
+#   pip install -r requirements.txt -r requirements-cuda.txt
+#
+# torch 2.15.0 from PyPI, no other index: on Linux its wheel is the CUDA 13.2 build, whose
+# requires_dist pins "cuda-toolkit[cublas,cudart,cufft,cufile,cupti,cusolver,cusparse,nvjitlink,
+# nvrtc,nvtx]==13.2.2; platform_system == "Linux"" with cuDNN, cuSPARSELt, NCCL and NVSHMEM
+# (https://pypi.org/pypi/torch/2.15.0/json, read on 2026-12-03); those pins are repeated here.
+# triton and cuda-bindings, which torch gives as ranges, are pinned at the versions pip resolved
+# on 2026-12-03. Every version installed on the pod is recorded by `pip freeze` beside the
+# results (the runbook).
+torch==2.15.0
+cuda-toolkit[cublas,cudart,cufft,cufile,cupti,cusolver,cusparse,nvjitlink,nvrtc,nvtx]==13.2.2
+cuda-bindings==13.5.0
+nvidia-cudnn-cu13==9.26.0.51
+nvidia-cusparselt-cu13==0.8.1
+nvidia-nccl-cu13==2.30.7
+nvidia-nvshmem-cu13==3.7.2
+triton==3.9.0
+
+# NVML (the GPU's stamp and thermal state) and the GPU's energy from NVML's cumulative counter
+# through Zeus: the extra `cuda` of pyproject.toml, with Zeus's dependencies as pip resolved them
+# for Linux x86_64 and Python 3.12 on 2026-12-03 (those also in requirements.txt are pinned there).
+nvidia-ml-py==13.615.71
+zeus==0.17.0
+amdsmi==27.2.0
+anyio==4.16.0
+certifi==2026.11.20
+cloudpickle==3.1.3
+docstring_parser==0.18.0
+h11==0.16.0
+httpcore==1.0.9
+httpx==0.29.0
+idna==3.20
+joblib==1.6.0
+markdown-it-py==4.3.0
+mdurl==0.1.2
+narwhals==2.30.0
+pandas==3.1.2
+pydantic==1.10.27
+rich==15.0.0
+scikit-learn==1.9.1
+scipy==1.18.1
+threadpoolctl==3.8.0
+typeguard==4.6.1
+tyro==1.0.17

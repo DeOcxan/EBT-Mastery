@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from ebt.results import (
+import equipoise.version
+from equipoise.results import (
     FIELDS,
     SCHEMA_VERSION,
     RunResult,
@@ -60,7 +61,8 @@ def test_write_then_read_returns_every_field(tmp_path):
 
 
 def test_environment_names_the_versions():
-    assert {"python", "torch", "numpy", "matplotlib", "ebt", "platform"} <= set(environment())
+    assert {"python", "torch", "numpy", "matplotlib", "equipoise", "platform"} <= set(environment())
+    assert environment()["equipoise"] == equipoise.version.__version__ == equipoise.__version__
 
 
 def test_missing_field_and_wrong_version_are_rejected(tmp_path):
@@ -103,3 +105,13 @@ def test_every_result_file_in_the_repository_is_strict_json():
     assert paths
     for path in paths:
         strict_loads(path.read_text())
+
+
+def test_a_field_the_schema_does_not_have_is_refused(tmp_path):
+    path = tmp_path / "run.json"
+    write_result(path, example())
+    payload = json.loads(path.read_text())
+    payload["unexpected"] = 1
+    path.write_text(json.dumps(payload))
+    with pytest.raises(ValueError, match=r"fields not in the schema \['unexpected'\]"):
+        read_result(path)

@@ -1,25 +1,29 @@
-"""Questions G3 and G4 on saved checkpoints (src/ebt/experiments/inference_*.py)."""
+"""Questions G3 and G4 on saved checkpoints (src/equipoise/experiments/inference_*.py)."""
 
 import math
 
 import pytest
 import torch
 
-from ebt.checkpoints import checkpoint_path, save_checkpoint
-from ebt.config import ThinkingConfig, Tier
-from ebt.core.thinking import ThinkingLoop
-from ebt.experiments import inference_g3_g4 as core
-from ebt.experiments import inference_mnist as mnist
-from ebt.experiments import inference_regression as reg
-from ebt.experiments import inference_text as text
-from ebt.experiments import mnist_denoising, regression_g2, runner, text_lm
-from ebt.fingerprint import code_fingerprint, fingerprint_files
-from ebt.results import read_json, write_json
-from ebt.tasks.regression import branch_distance, initial_candidates
-from ebt.tasks.text import make_data as make_text_data
-from support import synthetic_images
+from equipoise.checkpoints import checkpoint_path, save_checkpoint
+from equipoise.config import ThinkingConfig, Tier
+from equipoise.energy.energy import final_energy
+from equipoise.energy.thinking import ThinkingLoop
+from equipoise.experiments import inference_g3_g4 as core
+from equipoise.experiments import inference_mnist as mnist
+from equipoise.experiments import inference_regression as reg
+from equipoise.experiments import inference_text as text
+from equipoise.experiments import mnist_denoising, regression_g2, runner, text_lm
+from equipoise.fingerprint import code_fingerprint, fingerprint_files
+from equipoise.metrics import selection
+from equipoise.results import read_json, write_json
+from equipoise.runtime.seeding import make_generator, run_seeds
+from equipoise.statistics import sample_std
+from equipoise.tasks.mnist import pixel_mse
+from equipoise.tasks.regression import branch_distance, initial_candidates
+from equipoise.tasks.text import make_data as make_text_data
+from support import CPU
 
-CPU = torch.device("cpu")
 STEPS = (1, 2, 4)
 
 
@@ -52,7 +56,7 @@ def check_ranges(steps, per_seed, lower_is_better, result):
     range has falling (rising) ends and no rising (falling) pair."""
     columns = list(zip(*per_seed, strict=True))
     means = [sum(c) / len(c) for c in columns]
-    spreads = [core._std(c) for c in columns]
+    spreads = [sample_std(c) for c in columns]
 
     def kind(i, j):
         change = means[j] - means[i]
@@ -172,26 +176,26 @@ def test_curve_is_undefined_from_the_first_undefined_step_on():
     ids=["as the oracle", "as random", "half", "worse than random"],
 )
 def test_selection_fraction(random, oracle, chosen, expected):
-    assert core.selection_fraction(random, oracle, chosen) == expected
+    assert selection.selection_fraction(random, oracle, chosen) == expected
 
 
 def test_selection_fraction_is_undefined_when_the_oracle_equals_random():
-    assert core.selection_fraction(1.5, 1.5, 1.5) is None
-    assert core.selection_fraction(0.0, 0.0, 0.0) is None
+    assert selection.selection_fraction(1.5, 1.5, 1.5) is None
+    assert selection.selection_fraction(0.0, 0.0, 0.0) is None
 
 
 def test_the_undefined_rule_is_relative_with_factor_1e_5():
-    assert core.UNDEFINED_TOLERANCE == 1e-5
+    assert selection.UNDEFINED_TOLERANCE == 1e-5
     # Gain 0.5e-5 · random: undefined; 2e-5 · random: defined, at every scale of the error.
     for scale in (1e-3, 1.0, 1e3):
-        assert core.selection_fraction(scale, scale * (1 - 0.5e-5), scale) is None
-        assert core.selection_fraction(scale, scale * (1 - 2e-5), scale) == pytest.approx(0.0)
+        assert selection.selection_fraction(scale, scale * (1 - 0.5e-5), scale) is None
+        assert selection.selection_fraction(scale, scale * (1 - 2e-5), scale) == pytest.approx(0.0)
 
 
 def test_best_of_n_by_hand():
     errors = torch.tensor([[3.0, 1.0, 2.0, 0.0], [1.0, 2.0, 3.0, 4.0]])
     energies = torch.tensor([[0.5, 0.1, 0.2, 0.9], [0.0, 1.0, 2.0, -1.0]])
-    one, two, four = core.best_of_n(errors, energies, (1, 2, 4))
+    one, two, four = core.best_of_n_summary(errors, energies, (1, 2, 4))
     assert one == {"n": 1, "random": 2.0, "oracle": 2.0, "lowest_energy": 2.0, "fraction": None}
     # N = 2: random (2 + 1.5) / 2, oracle (1 + 1) / 2, lowest energy (1 + 1) / 2.
     assert two == {"n": 2, "random": 1.75, "oracle": 1.0, "lowest_energy": 1.0, "fraction": 1.0}
@@ -203,13 +207,13 @@ def test_best_of_n_by_hand():
 def test_best_of_n_takes_the_first_of_equal_energies():
     errors = torch.tensor([[5.0, 1.0]])
     energies = torch.tensor([[0.0, 0.0]])
-    (row,) = core.best_of_n(errors, energies, (2,))
+    (row,) = core.best_of_n_summary(errors, energies, (2,))
     assert row["lowest_energy"] == 5.0 and row["fraction"] == -1.0  # (3 - 5) / (3 - 1)
 
 
 def test_best_of_n_with_identical_candidates_is_undefined():
     errors = torch.ones(3, 4)
-    rows = core.best_of_n(errors, torch.randn(3, 4), (1, 2, 4))
+    rows = core.best_of_n_summary(errors, torch.randn(3, 4), (1, 2, 4))
     assert [row["fraction"] for row in rows] == [None, None, None]
 
 
@@ -218,7 +222,7 @@ def test_non_finite_values_never_reach_ranks_or_best_of_n():
     with pytest.raises(ValueError):
         core.ranks(bad)
     with pytest.raises(ValueError):
-        core.best_of_n(torch.ones(1, 2), torch.tensor([[0.0, float("inf")]]), (2,))
+        core.best_of_n_summary(torch.ones(1, 2), torch.tensor([[0.0, float("inf")]]), (2,))
     assert core.g4_non_finite(bad, None, torch.tensor([float("inf"), 0.0])) == 2
 
 
@@ -227,12 +231,12 @@ def test_non_finite_g4_value_makes_checkpoint_g4_undefined():
     x = torch.tensor([[4.0], [4.0]])
     candidates = torch.tensor([[2.0, -2.0], [float("nan"), 2.0]])
     energies = torch.tensor([[0.0, 1.0], [0.0, 1.0]])
-    g4 = reg.regression_g4("ebt_mse", x, candidates, energies)
+    g4 = reg.regression_g4(x, candidates, energies)
     assert g4["non_finite_values"] == 2  # the candidate and its error
     assert g4["spearman"] is None
     assert all(row["fraction"] is None and row["random"] is None for row in g4["best_of_n"])
     assert all(row["coverage"] is None for row in g4["coverage"])
-    finite = reg.regression_g4("ebt_mse", x, torch.tensor([[2.0, -2.0], [2.0, 2.0]]), energies)
+    finite = reg.regression_g4(x, torch.tensor([[2.0, -2.0], [2.0, 2.0]]), energies)
     assert finite["non_finite_values"] == 0 and finite["coverage"][1]["coverage"] == 0.5
 
 
@@ -289,7 +293,7 @@ def test_evaluation_seeds_overlap_no_training_or_fixed_seed():
     for experiment in (regression_g2, mnist_denoising, text_lm):
         used |= set(experiment.FIXED_SEEDS.values())
         for run in (experiment.SEARCH_SEED, *experiment.REPORT_SEEDS):
-            used |= set(experiment.run_seeds(run).values())
+            used |= set(run_seeds(experiment.RUN_SOURCES, run).values())
     evaluation = [
         value
         for seed in regression_g2.REPORT_SEEDS
@@ -300,18 +304,18 @@ def test_evaluation_seeds_overlap_no_training_or_fixed_seed():
     assert min(evaluation) > max(used)
 
 
-def test_interval_by_hand():
-    value = core.interval([1.0, 2.0, 3.0, None, float("nan")])
+def test_interval_record_by_hand():
+    value = core.interval_record([1.0, 2.0, 3.0, None, float("nan")])
     assert value["defined"] == 3 and value["mean"] == 2.0 and value["std"] == 1.0
     # t(0.975, 2) = 4.3027 times 1 / √3.
     assert value["half_width"] == pytest.approx(4.302653 / math.sqrt(3), rel=1e-5)
-    assert core.interval([None, None]) == {
+    assert core.interval_record([None, None]) == {
         "values": [None, None],
         "defined": 0,
         "mean": None,
         "half_width": None,
     }
-    single = core.interval([0.5, None])
+    single = core.interval_record([0.5, None])
     assert single["mean"] == 0.5 and single["half_width"] is None and "std" not in single
 
 
@@ -385,17 +389,9 @@ def test_table_prints_ranges_undefined_values_and_counts(tmp_path):
     )
 
 
-def regression_checkpoint(directory, model, seed=0):
-    candidate = regression_g2.search_space(model, Tier.FAST)[0]
-    result, _, trained = regression_g2.run(candidate, Tier.FAST, seed, CPU, with_test=True)
-    path = checkpoint_path(directory, model, seed)
-    save_checkpoint(path, trained, code_fingerprint("regression_g2"), result)
-    return path, result
-
-
-def test_single_steps_equal_one_call_with_many_steps(tmp_path):
-    path, _ = regression_checkpoint(tmp_path, "ebt_mse")
-    setup = regression_g2.restore(path, CPU)
+def test_single_steps_equal_one_call_with_many_steps(regression_checkpoints, tmp_path):
+    path, _ = regression_checkpoints.copy(tmp_path, "ebt_mse")
+    setup, _ = regression_g2.restore(path, CPU)
     model, loop = setup.objective.model, setup.objective.loop
     x = torch.linspace(0.5, 3.5, 16).unsqueeze(-1)
     initial = torch.randn(16, 1, generator=torch.Generator().manual_seed(3))
@@ -406,10 +402,10 @@ def test_single_steps_equal_one_call_with_many_steps(tmp_path):
         assert torch.equal(recorded[k], loop.infer(model, x, initial, config).candidates[-1])
 
 
-def test_fixed_step_loop_reproduces_trained_loop(tmp_path):
+def test_fixed_step_loop_reproduces_trained_loop(regression_checkpoints, tmp_path):
     """A fixed step loop with the trained step size reproduces the trained loop."""
-    path, _ = regression_checkpoint(tmp_path, "ebt_regularized")
-    setup = regression_g2.restore(path, CPU)
+    path, _ = regression_checkpoints.copy(tmp_path, "ebt_regularized")
+    setup, _ = regression_g2.restore(path, CPU)
     model, trained = setup.objective.model, setup.objective.loop
     fresh = reg.fixed_step_loop(trained.step_size.raw.item(), CPU)
     x = torch.linspace(0.5, 3.5, 16).unsqueeze(-1)
@@ -433,9 +429,9 @@ def test_thinking_reports_the_first_non_finite_step():
     assert stop == 1 and recorded == []
 
 
-def test_the_accept_only_lower_step_never_raises_the_energy(tmp_path):
-    path, _ = regression_checkpoint(tmp_path, "ebt_regularized")
-    setup = regression_g2.restore(path, CPU)
+def test_the_accept_only_lower_step_never_raises_the_energy(regression_checkpoints, tmp_path):
+    path, _ = regression_checkpoints.copy(tmp_path, "ebt_regularized")
+    setup, _ = regression_g2.restore(path, CPU)
     model = setup.objective.model
     loop = reg.fixed_step_loop(50.0, CPU)  # far too long a step: most proposals are worse
     x = torch.linspace(0.5, 3.5, 64).unsqueeze(-1)
@@ -443,10 +439,10 @@ def test_the_accept_only_lower_step_never_raises_the_energy(tmp_path):
     energies = []
 
     def record(k, candidate):
-        energies.append(reg.final_energy(model, x, candidate))
+        energies.append(final_energy(model, x, candidate))
 
     core.think(model, loop, x, initial, (1, 2, 3, 4), record, reg.accept_lower)
-    start = reg.final_energy(model, x, initial)
+    start = final_energy(model, x, initial)
     for before, after in zip([start, *energies], energies, strict=False):
         assert (after <= before).all()
 
@@ -456,12 +452,12 @@ def evaluation_seed_of_run(monkeypatch, seed_name, value):
     monkeypatch.setattr(core, "evaluation_seeds", lambda seed: {**original(seed), seed_name: value})
 
 
-def test_regression_g3_at_trained_steps_equals_trained_inference(tmp_path):
+def test_regression_g3_at_trained_steps_equals_trained_inference(regression_checkpoints, tmp_path):
     """Regression g3 at the trained step count equals the trained inference."""
-    path, result = regression_checkpoint(tmp_path, "ebt_regularized")
-    evaluated = reg.evaluate(path, CPU, None, None)
+    path, result = regression_checkpoints.copy(tmp_path, "ebt_regularized")
+    evaluated = reg.evaluate(path, CPU, None)
     # The trained inference (4 steps) from the same initial candidates, as the final run does it.
-    setup = regression_g2.restore(path, CPU)
+    setup, _ = regression_g2.restore(path, CPU)
     data = regression_g2.make_data(regression_g2.TIERS[Tier.FAST].data, regression_g2.DATA_SEED)
     seed = core.evaluation_seeds(0)["g3_initial"]
     predictions = setup.predict(data.test, torch.Generator().manual_seed(seed))
@@ -502,10 +498,10 @@ def test_regression_g3_at_trained_steps_equals_trained_inference(tmp_path):
     assert accepted["branch_distance"] != plain_full_step["branch_distance"]
 
 
-def test_regression_g4_candidates_come_from_the_g4_seed(tmp_path):
-    path, _ = regression_checkpoint(tmp_path, "ebt_mse")
-    evaluated = reg.evaluate(path, CPU, None, 64)
-    setup = regression_g2.restore(path, CPU)
+def test_regression_g4_candidates_come_from_the_g4_seed(regression_checkpoints, tmp_path):
+    path, _ = regression_checkpoints.copy(tmp_path, "ebt_mse")
+    evaluated = reg.evaluate(path, CPU, 64)
+    setup, _ = regression_g2.restore(path, CPU)
     model, loop = setup.objective.model, setup.objective.loop
     data = regression_g2.make_data(regression_g2.TIERS[Tier.FAST].data, regression_g2.DATA_SEED)
     test = data.test.rows(slice(0, 64))
@@ -522,9 +518,11 @@ def test_regression_g4_candidates_come_from_the_g4_seed(tmp_path):
 
 
 @pytest.mark.parametrize("model", ["mdn", "ired", "ibc"])
-def test_regression_g4_for_the_models_without_thinking_steps(tmp_path, model):
-    path, _ = regression_checkpoint(tmp_path, model)
-    evaluated = reg.evaluate(path, CPU, None, 32)
+def test_regression_g4_for_the_models_without_thinking_steps(
+    regression_checkpoints, tmp_path, model
+):
+    path, _ = regression_checkpoints.copy(tmp_path, model)
+    evaluated = reg.evaluate(path, CPU, 32)
     assert "g3" not in evaluated
     g4 = evaluated["g4"]
     assert g4["non_finite_values"] == 0
@@ -533,12 +531,8 @@ def test_regression_g4_for_the_models_without_thinking_steps(tmp_path, model):
     assert ("best_of_n" in g4) == (model != "mdn")
 
 
-def test_mnist_evaluation_reproduces_the_final_run_at_two_steps(tmp_path):
-    data = synthetic_images()
-    candidate = mnist_denoising.search_space("ebt", Tier.FAST)[0]
-    result, _, trained = mnist_denoising.run(candidate, Tier.FAST, 0, CPU, True, data)
-    path = checkpoint_path(tmp_path, "ebt", 0)
-    save_checkpoint(path, trained, code_fingerprint("mnist_denoising"), result)
+def test_mnist_evaluation_reproduces_the_final_run_at_two_steps(mnist_checkpoint):
+    path, data, result = mnist_checkpoint
     evaluated = mnist.evaluate(path, CPU, data, None)
     test_psnr = result.metrics["test"]["psnr"]
     assert evaluated["g3"]["psnr"][core.STEP_GRID.index(2)] == pytest.approx(test_psnr, rel=1e-9)
@@ -559,12 +553,21 @@ TEXT_OOD = (
 )
 
 
-def test_text_evaluation_on_the_fast_tier_reproduces_the_final_run(tmp_path, monkeypatch):
+@pytest.fixture(scope="module")
+def text_checkpoint(tmp_path_factory):
+    """The fast-tier text EBT of seed 0 on TEXT_CORPUS: its checkpoint path, the data and the
+    result of its run."""
+    directory = tmp_path_factory.mktemp("text")
     data = make_text_data(TEXT_CORPUS, TEXT_OOD, text_lm.TIERS[Tier.FAST].sequence_length)
-    candidate = text_lm.search_space("ebt", Tier.FAST, tmp_path)[0]
+    candidate = text_lm.search_space("ebt", Tier.FAST, directory)[0]
     result, _, trained = text_lm.run(candidate, Tier.FAST, 0, CPU, True, data)
-    path = checkpoint_path(tmp_path, "ebt", 0)
+    path = checkpoint_path(directory, "ebt", 0)
     save_checkpoint(path, trained, code_fingerprint("text_lm"), result)
+    return path, data, result
+
+
+def test_text_evaluation_on_the_fast_tier_reproduces_the_final_run(text_checkpoint, monkeypatch):
+    path, data, result = text_checkpoint
     # With the initial logits of the final run's test evaluation, 4 steps give its test BPC.
     evaluation_seed_of_run(monkeypatch, "g3_initial", text_lm.FIXED_SEEDS["test_initial"])
     evaluated = text.evaluate(path, CPU, data, None)
@@ -577,10 +580,10 @@ def test_text_evaluation_on_the_fast_tier_reproduces_the_final_run(tmp_path, mon
     assert g4["best_of_n"][0]["fraction"] is None
 
 
-def test_results_are_written_skipped_and_stale_ones_refused(tmp_path):
+def test_results_are_written_skipped_and_stale_ones_refused(regression_checkpoints, tmp_path):
     checkpoints, output = tmp_path / "checkpoints", tmp_path / "out"
     for seed in (0, 1):
-        regression_checkpoint(checkpoints, "mdn", seed)
+        regression_checkpoints.copy(checkpoints, "mdn", seed)
     common = (reg.TASK, ["mdn"], [0, 1], checkpoints, output, CPU, None)
     summary = core.execute(*common, reuse_stale=False, rows=16)
     first = output / "mdn-seed0.json"
@@ -602,15 +605,23 @@ def test_results_are_written_skipped_and_stale_ones_refused(tmp_path):
     assert summary["reused_stale_files"] == [str(first)]
     assert read_json(first)["code_fingerprint"] == "other code"  # kept, not recomputed
 
+    # A summary written by other code, such as a published one, is replaced only on request.
+    summary_path = output / "summary.json"
+    write_json(summary_path, {**read_json(summary_path), "code_fingerprint": "other code"})
+    with pytest.raises(runner.StaleResultsError, match="replace-other-code"):
+        core.execute(*common, reuse_stale=True, rows=16)
+    assert read_json(summary_path)["code_fingerprint"] == "other code"
+    core.execute(*common, reuse_stale=True, rows=16, replace_other_code=True)
+    assert read_json(summary_path)["code_fingerprint"] == code_fingerprint("inference_regression")
 
-def test_a_result_from_another_checkpoint_or_setting_is_stale(tmp_path):
+
+def test_a_result_from_another_checkpoint_or_setting_is_stale(regression_checkpoints, tmp_path):
     checkpoints, output = tmp_path / "checkpoints", tmp_path / "out"
-    regression_checkpoint(checkpoints, "mdn", 0)
+    regression_checkpoints.copy(checkpoints, "mdn", 0)
     common = (reg.TASK, ["mdn"], [0], checkpoints, output, CPU, None)
     core.execute(*common, reuse_stale=False, rows=16)
     with pytest.raises(runner.StaleResultsError):
         core.execute(*common, reuse_stale=False, rows=32)
-    regression_checkpoint(checkpoints, "mdn", 0)  # retrained: new file, new SHA-256
     stored = read_json(output / "mdn-seed0.json")
     write_json(
         output / "mdn-seed0.json",
@@ -636,3 +647,102 @@ def test_a_missing_checkpoint_stops_before_any_work(tmp_path):
     with pytest.raises(FileNotFoundError):
         core.execute(reg.TASK, ["mdn"], [0], tmp_path, tmp_path / "out", CPU, None, False)
     assert not (tmp_path / "out").exists()
+
+
+def recorded_g4_calls(monkeypatch) -> dict[str, list]:
+    """The arguments of every call of `core.spearman` and `core.best_of_n_summary` from the task
+    modules, which still compute their results."""
+    calls: dict[str, list] = {"spearman": [], "best_of_n": []}
+    spearman, best_of_n = core.spearman, core.best_of_n_summary
+
+    def recording_spearman(first, second):
+        calls["spearman"].append((first.clone(), second.clone()))
+        return spearman(first, second)
+
+    def recording_best_of_n(errors, energies, sizes):
+        calls["best_of_n"].append((errors.clone(), energies.clone()))
+        return best_of_n(errors, energies, sizes)
+
+    monkeypatch.setattr(core, "spearman", recording_spearman)
+    monkeypatch.setattr(core, "best_of_n_summary", recording_best_of_n)
+    return calls
+
+
+def test_regression_spearman_uses_the_first_g4_candidate(
+    regression_checkpoints, tmp_path, monkeypatch
+):
+    """Spearman ρ of regression is that of candidate 0 of the G4 candidates."""
+    path, _ = regression_checkpoints.copy(tmp_path, "ebt_mse")
+    calls = recorded_g4_calls(monkeypatch)
+    evaluated = reg.evaluate(path, CPU, 32)
+    ((errors, energies),) = calls["best_of_n"]
+    ((energy, error),) = calls["spearman"]
+    assert torch.equal(energy, energies[:, 0]) and torch.equal(error, errors[:, 0])
+    # The arguments rebuilt from the restored model: its G4 candidates from the seed of the
+    # draws, and the branch distance of each.
+    setup, saved = regression_g2.restore(path, CPU)
+    settings = regression_g2.TIERS[Tier.FAST]
+    test = regression_g2.make_data(settings.data, saved["run"]["config"]["data_seed"]).test
+    test = test.rows(slice(0, 32))
+    seed_of_draws = core.evaluation_seeds(0)["g4_candidates"]
+    generator = make_generator(seed_of_draws, setup.draw_device)
+    candidates, expected_energies = setup.candidates(test, max(core.CANDIDATE_GRID), generator)
+    expected_errors = branch_distance(test.context.cpu(), candidates)
+    assert torch.equal(energy, expected_energies[:, 0])
+    assert torch.equal(error, expected_errors[:, 0])
+    assert evaluated["g4"]["spearman"] == core.spearman(energy, error)
+
+
+def test_text_spearman_uses_the_first_g4_candidate(text_checkpoint, monkeypatch):
+    """Spearman ρ of text is that of candidate 0 of the G4 candidates, per position."""
+    path, data, _ = text_checkpoint
+    calls = recorded_g4_calls(monkeypatch)
+    evaluated = text.evaluate(path, CPU, data, None)
+    ((errors, energies),) = calls["best_of_n"]
+    ((energy, error),) = calls["spearman"]
+    assert torch.equal(energy, energies[:, 0]) and torch.equal(error, errors[:, 0])
+    # The arguments rebuilt from the restored model: per batch, every candidate's initial
+    # logits drawn in turn from the seed of the draws, 4 inference steps, the bits of each
+    # position and the final energy; candidate 0 of each batch is kept.
+    model, loop, _ = text_lm.restore(path, CPU)
+    batch = text_lm.TIERS[Tier.FAST].eval_batch
+    generator = make_generator(core.evaluation_seeds(0)["g4_candidates"])
+    expected_errors, expected_energies = [], []
+    for start in range(0, len(data.test), batch):
+        part = data.test.rows(slice(start, start + batch))
+        rows, length = part.context.shape
+        for candidate in range(max(core.CANDIDATE_GRID)):
+            initial = text_lm.initial_logits(rows, length, model.config.vocabulary, generator)
+            trajectory = loop.infer(
+                model, part.context, initial, text_lm.INFERENCE, None, final_energy=True
+            )
+            if candidate == 0:
+                bits = text.position_bits(trajectory.candidates[-1], part.target)
+                expected_errors.append(bits.flatten())
+                expected_energies.append(trajectory.final_energy.double().flatten())
+    assert torch.equal(error, torch.cat(expected_errors))
+    assert torch.equal(energy, torch.cat(expected_energies))
+    assert evaluated["g4"]["spearman"] == core.spearman(energy, error)
+
+
+def test_mnist_spearman_uses_the_standard_candidate(mnist_checkpoint, monkeypatch):
+    """Spearman ρ of MNIST is that of the unperturbed standard candidate (inference from the
+    noisy image); candidate 0 of the perturbed G4 candidates gives spearman_perturbed_first."""
+    path, data, _ = mnist_checkpoint
+    calls = recorded_g4_calls(monkeypatch)
+    evaluated = mnist.evaluate(path, CPU, data, None)
+    ((errors, energies),) = calls["best_of_n"]
+    (standard_energy, standard_error), (first_energy, first_error) = calls["spearman"]
+    assert torch.equal(first_energy, energies[:, 0]) and torch.equal(first_error, errors[:, 0])
+    model, loop, _ = mnist_denoising.restore(path, CPU)
+    clean = data.test.target
+    noisy = mnist_denoising.fixed_noise(clean, mnist_denoising.TEST_NOISE_SEED)
+    batch = mnist_denoising.TIERS[Tier.FAST].eval_batch
+    expected = []
+    for start in range(0, len(clean), batch):
+        part = slice(start, start + batch)
+        trajectory = loop.infer(model, None, noisy[part], mnist_denoising.INFERENCE)
+        expected.append(pixel_mse(trajectory.candidates[-1], clean[part]))
+    assert torch.equal(standard_error, torch.cat(expected))
+    assert evaluated["g4"]["spearman"] == core.spearman(standard_energy, standard_error)
+    assert evaluated["g4"]["spearman_perturbed_first"] == core.spearman(first_energy, first_error)

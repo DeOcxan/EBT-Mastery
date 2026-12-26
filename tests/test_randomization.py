@@ -5,9 +5,9 @@ from collections import Counter
 import pytest
 import torch
 
-from ebt.config import InferenceConfig, ThinkingConfig
-from ebt.core.analytic import QuadraticEnergy
-from ebt.core.step_size import MIN_STEP_SIZE, StepSize
+from analytic import QuadraticEnergy
+from equipoise.config import InferenceConfig, ThinkingConfig
+from equipoise.energy.step_size import MIN_STEP_SIZE, StepSize
 from support import TanhEnergy, float64_loop
 
 
@@ -15,7 +15,8 @@ from support import TanhEnergy, float64_loop
 def test_jittered_step_size_lies_in_range_with_energy_shape(energy_shape):
     step_size = StepSize(2.0, learnable=False, jitter=3.0, energy_scaled=False)
     generator = torch.Generator().manual_seed(0)
-    alpha = step_size.sample(torch.Size(energy_shape), training=True, generator=generator)
+    shape = torch.Size(energy_shape)
+    alpha = step_size.from_jitter(shape, step_size.draw_jitter(shape, True, generator))
     assert alpha.shape == energy_shape
     assert (alpha >= 2.0 / 3.0).all() and (alpha <= 2.0 * 3.0).all()
     assert alpha.unique().numel() > 1
@@ -23,10 +24,13 @@ def test_jittered_step_size_lies_in_range_with_energy_shape(energy_shape):
 
 def test_step_size_is_fixed_and_clamped_outside_training():
     step_size = StepSize(2.0, learnable=False, jitter=3.0, energy_scaled=False)
-    alpha = step_size.sample(torch.Size((5,)), training=False, generator=None)
+    alpha = step_size.from_jitter(
+        torch.Size((5,)), step_size.draw_jitter(torch.Size((5,)), False, None)
+    )
     assert (alpha == 2.0).all()
     tiny = StepSize(1e-8, learnable=False, jitter=1.0, energy_scaled=False)
-    assert (tiny.sample(torch.Size((2,)), training=True, generator=None) == MIN_STEP_SIZE).all()
+    shape = torch.Size((2,))
+    assert (tiny.from_jitter(shape, tiny.draw_jitter(shape, True, None)) == MIN_STEP_SIZE).all()
 
 
 def test_training_trajectory_records_the_step_size_per_energy_element():

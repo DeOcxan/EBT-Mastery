@@ -1,0 +1,52 @@
+# The evaluation configuration of the v1.1 text8 runs at the full tier: every field of
+# `EvaluationConfig` (src/equipoise/experiments/evaluation_config.py), read by
+# `experiments/protocol_files.py`. A value open in docs/design.md section 4.9 is written
+# `{ open = N }`, N its item; docs/reproducing.md ("The protocol data files") says how to fill
+# one. Every record of a stage carries the values it depends on, so filling a value makes stale
+# only the records that depend on it; the code fingerprint does not cover this file.
+
+tier = "full"
+pilot_seeds = { open = 28 }
+pilot_metrics = ["validation_bpc", "ngram_divergence", "ncd"]  # item 1, owner 2026-11-29
+late_curve_windows = { open = 18 }
+ngram_order = 8  # item 8, owner 2026-11-29: the largest n with held-out below 0.5 (M12)
+# item 8 (2026-11-29): sample_count random non-overlapping windows of the split
+# (sample_quality.reference_windows); the count follows item 12's sample_count
+temperature_grid = { open = 11 }
+temperature_tolerance = { open = 11 }
+temperature_iterations = { open = 11 }
+sample_length = { open = 12 }
+sample_count = { open = 12 }
+prompt = { open = 12 }
+pilot_knob = 1  # item 1, owner 2026-11-29: the knob of C1's profile
+ncd_pairing = "joined"  # item 8, owner 2026-11-29: samples and windows, each joined by "\n"
+compressor = ["xz", 9, 67108864]  # item 8, owner 2026-11-29: LZMA2, level 9, 64 MiB
+reference_split = "test"  # item 8: the confirmatory stages; the pilot reads validation
+evaluation_marks = { open = 5 }
+c2_knobs = [1, 2, 4, 8, 16, 32, 64]  # questions.md C2
+c3_prompts = { open = 12 }
+c3_candidates = { open = 12 }
+c3_temperature = { open = 11 }
+c3_knob = { open = 12 }
+c3_judge = "ngram_bpc"  # item 8, owner 2026-11-29: the n-gram model of design.md 4.6
+judge_ngram_order = 11  # item 8, owner 2026-11-29: choose_order on validation among 2 to 11 (M12)
+own_score_repeats = { open = 16 }
+own_score_warmup_calls = { open = 16 }
+quality_level = { open = 16 }
+c6_batch_sizes = { open = 16 }
+c6_warmup_calls = { open = 16 }
+c6_characters = { open = 16 }
+c6_temperature = { open = 16 }
+# The 90th percentile within 0.5% at 99% confidence (design.md section 4.5, 2026-11-26;
+# metrics.latency.repeats_for_percentile(0.9, 0.005, 0.99)).
+c6_timed_calls = 23886
+distance_points = ["ood"]  # item 25, owner 2026-11-29: item 14's text, W2 (b)
+# Item 10's secondary sweep (owner, 2026-12-03; design.md section 4.9, item 10): the EBT's test
+# BPC at each count, at the evaluated marks of final, with each count's inference FLOPs;
+# descriptive only (no test, no Holm family, no verdict). [EBT] Table 2: "Thinking Longer denotes
+# more optimization steps"; Appendix A.2: "we primarily trained EBTs with either two or three
+# optimization steps", "we were unable to successfully increase past two or three steps". The
+# trained range (k = 2 to 4) is t25's 1, 2 and 4 with 3 added; 8 and 16, doubling beyond it (this
+# project's grid), ask whether thinking longer than trained still lowers BPC at this scale.
+# Declared before any measurement, so that the counts cannot follow the results.
+step_sweep_counts = [1, 2, 3, 4, 8, 16]

@@ -3,8 +3,8 @@
 import pytest
 import torch
 
-from ebt.config import InferenceConfig, ThinkingConfig, TrainingMode
-from ebt.core.cost import PassCount
+from equipoise.compute.cost import PassCount
+from equipoise.config import InferenceConfig, ThinkingConfig, TrainingMode
 from support import TanhEnergy, float64_loop
 
 TRAINING_COST = {
@@ -39,11 +39,3 @@ def test_inference_pass_counts(final_energy):
         model, context, initial, InferenceConfig(steps=3), final_energy=final_energy
     )
     assert trajectory.cost == PassCount(3 + int(final_energy), 3, 0)
-
-
-def test_best_of_pass_counts_scale_with_the_number_of_samples():
-    model, context, initial = setup()
-    loop = float64_loop(ThinkingConfig(step_size=0.1))
-    candidates = initial.expand(3, *initial.shape).clone()
-    selection = loop.best_of(model, context, candidates, InferenceConfig(steps=2, samples=3))
-    assert selection.cost == PassCount(3 * (2 + 1), 3 * 2, 0)

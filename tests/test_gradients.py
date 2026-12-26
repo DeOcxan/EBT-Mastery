@@ -3,10 +3,10 @@
 import pytest
 import torch
 
-from ebt.config import InferenceConfig, ThinkingConfig, TrainingMode
-from ebt.core.analytic import QuadraticEnergy
-from ebt.core.objective import trajectory_loss
-from ebt.core.step_size import ENERGY_SCALE_TEMPERATURE
+from analytic import QuadraticEnergy
+from equipoise.config import InferenceConfig, ThinkingConfig, TrainingMode
+from equipoise.energy.objective import trajectory_loss
+from equipoise.energy.step_size import ENERGY_SCALE_TEMPERATURE
 from support import TanhEnergy, TransformedTanhEnergy, float64_loop
 
 STEP = 1e-6

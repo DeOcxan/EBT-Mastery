@@ -6,7 +6,7 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from ebt.core.contrastive import contrastive_loss, energy_magnitude, info_nce
+from equipoise.energy.contrastive import contrastive_loss, energy_magnitude, info_nce
 
 
 def test_single_pair():

@@ -1,0 +1,370 @@
+# The rule configuration of the v1.1 text8 report at the full tier: every field of
+# `ReportConfig` (src/equipoise/experiments/report_config.py), read by
+# `experiments/protocol_files.py`. A value open in docs/design.md section 4.9 is written
+# `{ open = N }`, N its item; docs/reproducing.md ("The protocol data files") says how to fill
+# one. Each [questions.X] is one section of the report and one Holm family: `comparisons`, the
+# names of its comparisons (and so m; [] for a descriptive section, which tests nothing);
+# `primary_metric`, a name, a list of names or "none"; `minimum_effect`, per metric the pilot
+# metric whose blinded pooled standard deviation applies, or "floor only"; `parameters`, the
+# section's own values; `verdicts`, rows of { when = { condition = value }, verdict = "word" },
+# read first to last, on the conditions superiority, equivalence, beyond_minimum_effect and
+# direction (the sign of D) only.
+#
+# Fixed 2026-11-29 (owner; design.md section 4.9, items 1, 8, 9, 17, 19, 25 and 29 to 31).
+# Hypotheses are two-sided. The comparison set (item 19) is the EBT against the autoregressive
+# model. Every comparison is read twice on the same data: superiority by Welch's test (or the
+# contrast of a section's groups) with Holm, and equivalence by TOST at ± the floor with Holm
+# (design.md section 4.5). The table's five outcomes are the four of a difference test and TOST
+# on the same data ([Lakens 2017] Figure 1; [Lakens]), the first split by the minimum effect
+# (this project's). Between the families D is the EBT minus the autoregressive model, so where
+# lower is better D < 0 favours the EBT; within a family (W2 to W5) D is a mean against 0.
+
+tier = "full"
+seeds_cap = { open = 1 }  # the machine-time cap, in seeds per family
+# The "not converged" rule (item 18): { delta = δ, window = a fraction of the run's FLOPs };
+# a comparison at a mark of `final` is conditional where a family is not converged there.
+not_converged = { open = 18 }
+
+[questions.c1]
+# C1 (item 9): test BPC, one comparison per compute mark (the marks are item 5).
+comparisons = { open = 5 }
+primary_metric = "test_bpc"
+minimum_effect = { test_bpc = "validation_bpc" }
+parameters = {}
+verdicts = [
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = true, direction = "negative" }, verdict = "EBT better" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = true, direction = "positive" }, verdict = "autoregressive better" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = false, direction = "negative" }, verdict = "EBT better, below the minimum meaningful effect" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = false, direction = "positive" }, verdict = "autoregressive better, below the minimum meaningful effect" },
+  { when = { superiority = true, equivalence = true }, verdict = "different but within ± the floor" },
+  { when = { superiority = false, equivalence = true }, verdict = "equivalent within ± the floor" },
+  { when = { superiority = false, equivalence = false }, verdict = "inconclusive" },
+]
+
+[questions.c1_profile]
+# C1's secondary family, not used for its verdict: the sample-quality profile at matched
+# entropy (c2, knob 1) per evaluated mark of c2 (item 5); the floors' inputs are item 12's;
+# the minimum effect from the pilot's same divergences (owner, 2026-11-29).
+comparisons = { open = 5 }
+primary_metric = "none"
+minimum_effect = { ngram_divergence = "ngram_divergence", ncd = "ncd" }
+parameters = { open = 12 }  # the divergence floor's inputs, measured at item 12's size
+verdicts = [
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = true, direction = "negative" }, verdict = "EBT better" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = true, direction = "positive" }, verdict = "autoregressive better" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = false, direction = "negative" }, verdict = "EBT better, below the minimum meaningful effect" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = false, direction = "positive" }, verdict = "autoregressive better, below the minimum meaningful effect" },
+  { when = { superiority = true, equivalence = true }, verdict = "different but within ± the floor" },
+  { when = { superiority = false, equivalence = true }, verdict = "equivalent within ± the floor" },
+  { when = { superiority = false, equivalence = false }, verdict = "inconclusive" },
+]
+
+[questions.c2]
+# C2 (item 30): per seed, the normalized area of quality over log inference FLOPs per
+# character, at the largest evaluated mark; the floors' inputs are measured at item 12's size.
+comparisons = [
+  "ngram_divergence area",
+  "ncd area",
+]
+primary_metric = ["ngram_divergence", "ncd"]
+minimum_effect = { ngram_divergence = "ngram_divergence", ncd = "ncd" }
+parameters = { open = 12 }  # the divergence floor's inputs, measured at item 12's size
+verdicts = [
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = true, direction = "negative" }, verdict = "EBT better" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = true, direction = "positive" }, verdict = "autoregressive better" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = false, direction = "negative" }, verdict = "EBT better, below the minimum meaningful effect" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = false, direction = "positive" }, verdict = "autoregressive better, below the minimum meaningful effect" },
+  { when = { superiority = true, equivalence = true }, verdict = "different but within ± the floor" },
+  { when = { superiority = false, equivalence = true }, verdict = "equivalent within ± the floor" },
+  { when = { superiority = false, equivalence = false }, verdict = "inconclusive" },
+]
+
+[questions.c3]
+# C3 (items 8, 13): the selection fraction at the largest evaluated mark, higher is better;
+# the floor, 2 points, never below the effect detectable with the examples (item 12).
+comparisons = [
+  "fraction at the largest mark",
+]
+primary_metric = "fraction"
+minimum_effect = { fraction = "floor only" }
+parameters = { open = 12 }
+verdicts = [
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = true, direction = "negative" }, verdict = "autoregressive better" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = true, direction = "positive" }, verdict = "EBT better" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = false, direction = "negative" }, verdict = "autoregressive better, below the minimum meaningful effect" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = false, direction = "positive" }, verdict = "EBT better, below the minimum meaningful effect" },
+  { when = { superiority = true, equivalence = true }, verdict = "different but within ± the floor" },
+  { when = { superiority = false, equivalence = true }, verdict = "equivalent within ± the floor" },
+  { when = { superiority = false, equivalence = false }, verdict = "inconclusive" },
+]
+
+[questions.c4]
+# C4: out-of-distribution BPC over test BPC, at the largest evaluated mark.
+comparisons = [
+  "ratio at the largest mark",
+]
+primary_metric = "ratio"
+minimum_effect = { ratio = "floor only" }
+parameters = {}
+verdicts = [
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = true, direction = "negative" }, verdict = "EBT better" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = true, direction = "positive" }, verdict = "autoregressive better" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = false, direction = "negative" }, verdict = "EBT better, below the minimum meaningful effect" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = false, direction = "positive" }, verdict = "autoregressive better, below the minimum meaningful effect" },
+  { when = { superiority = true, equivalence = true }, verdict = "different but within ± the floor" },
+  { when = { superiority = false, equivalence = true }, verdict = "equivalent within ± the floor" },
+  { when = { superiority = false, equivalence = false }, verdict = "inconclusive" },
+]
+
+[questions.c5]
+# C5 (item 31): (EBT - AR at the 1M prefix) - (EBT - AR at the 90M split), test BPC at the
+# largest mark both reach; D < 0: the EBT's standing is better with less unique data.
+comparisons = [
+  "interaction",
+]
+primary_metric = "test_bpc"
+minimum_effect = { test_bpc = "validation_bpc" }
+parameters = { sizes = [1_000_000, 90_000_000] }
+verdicts = [
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = true, direction = "negative" }, verdict = "EBT better" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = true, direction = "positive" }, verdict = "autoregressive better" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = false, direction = "negative" }, verdict = "EBT better, below the minimum meaningful effect" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = false, direction = "positive" }, verdict = "autoregressive better, below the minimum meaningful effect" },
+  { when = { superiority = true, equivalence = true }, verdict = "different but within ± the floor" },
+  { when = { superiority = false, equivalence = true }, verdict = "equivalent within ± the floor" },
+  { when = { superiority = false, equivalence = false }, verdict = "inconclusive" },
+]
+
+[questions.c5_prefixes]
+# C5's secondary family: the difference at each prefix and mark of C5 (item 5).
+comparisons = { open = 5 }
+primary_metric = "none"
+minimum_effect = { test_bpc = "validation_bpc" }
+parameters = {}
+verdicts = [
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = true, direction = "negative" }, verdict = "EBT better" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = true, direction = "positive" }, verdict = "autoregressive better" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = false, direction = "negative" }, verdict = "EBT better, below the minimum meaningful effect" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = false, direction = "positive" }, verdict = "autoregressive better, below the minimum meaningful effect" },
+  { when = { superiority = true, equivalence = true }, verdict = "different but within ± the floor" },
+  { when = { superiority = false, equivalence = true }, verdict = "equivalent within ± the floor" },
+  { when = { superiority = false, equivalence = false }, verdict = "inconclusive" },
+]
+
+[questions.c6]
+# C6: medians, on the log of the time, of the time to first character at batch 1 and of the
+# throughput at the largest measured batch, at both points, at the largest evaluated mark.
+comparisons = [
+  "time_to_first_character median_seconds point 1 batch 1",
+  "throughput median_seconds point 1 largest batch",
+  "time_to_first_character median_seconds point 2 batch 1",
+  "throughput median_seconds point 2 largest batch",
+]
+primary_metric = "median_seconds"
+minimum_effect = { median_seconds = "floor only" }
+parameters = {}
+verdicts = [
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = true, direction = "negative" }, verdict = "EBT better" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = true, direction = "positive" }, verdict = "autoregressive better" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = false, direction = "negative" }, verdict = "EBT better, below the minimum meaningful effect" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = false, direction = "positive" }, verdict = "autoregressive better, below the minimum meaningful effect" },
+  { when = { superiority = true, equivalence = true }, verdict = "different but within ± the floor" },
+  { when = { superiority = false, equivalence = true }, verdict = "equivalent within ± the floor" },
+  { when = { superiority = false, equivalence = false }, verdict = "inconclusive" },
+]
+
+[questions.c6_p90]
+# C6's secondary family: the same at the 90th percentile.
+comparisons = [
+  "time_to_first_character p90_seconds point 1 batch 1",
+  "throughput p90_seconds point 1 largest batch",
+  "time_to_first_character p90_seconds point 2 batch 1",
+  "throughput p90_seconds point 2 largest batch",
+]
+primary_metric = "none"
+minimum_effect = { p90_seconds = "floor only" }
+parameters = {}
+verdicts = [
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = true, direction = "negative" }, verdict = "EBT better" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = true, direction = "positive" }, verdict = "autoregressive better" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = false, direction = "negative" }, verdict = "EBT better, below the minimum meaningful effect" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = false, direction = "positive" }, verdict = "autoregressive better, below the minimum meaningful effect" },
+  { when = { superiority = true, equivalence = true }, verdict = "different but within ± the floor" },
+  { when = { superiority = false, equivalence = true }, verdict = "equivalent within ± the floor" },
+  { when = { superiority = false, equivalence = false }, verdict = "inconclusive" },
+]
+
+[questions.c7]
+# C7 (item 17): per seed, the learning-rate sensitivity of [Wortsman] section 2.2 on test BPC,
+# l0 the test BPC of the seed's initialized model; a diverged run contributes l0.
+comparisons = [
+  "lr_sensitivity test_bpc",
+]
+primary_metric = "lr_sensitivity"
+minimum_effect = { lr_sensitivity = "floor only" }
+parameters = { statistic = "lr_sensitivity", split = "test" }
+verdicts = [
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = true, direction = "negative" }, verdict = "EBT better" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = true, direction = "positive" }, verdict = "autoregressive better" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = false, direction = "negative" }, verdict = "EBT better, below the minimum meaningful effect" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = false, direction = "positive" }, verdict = "autoregressive better, below the minimum meaningful effect" },
+  { when = { superiority = true, equivalence = true }, verdict = "different but within ± the floor" },
+  { when = { superiority = false, equivalence = true }, verdict = "equivalent within ± the floor" },
+  { when = { superiority = false, equivalence = false }, verdict = "inconclusive" },
+]
+
+[questions.w2]
+# W2 (items 25 and 29), the EBT, at the largest evaluated mark, per seed: (a) the perplexity
+# improvement from 1 to 4 steps on the out-of-distribution text, 1 - 2^(BPC4 - BPC1);
+# (b) BPC1 - BPC4 out of distribution minus the same on the test split. Against 0.
+comparisons = [
+  "perplexity_improvement ood",
+  "distance_gain ood",
+]
+primary_metric = ["perplexity_improvement", "distance_gain"]
+minimum_effect = { perplexity_improvement = "floor only", distance_gain = "floor only" }
+# (a)'s floor: the BPC floor carried to perplexity, 1 - 2^(-0.01) (owner, 2026-11-29)
+parameters = { perplexity_floor = 0.006907504562964073 }
+verdicts = [
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = true, direction = "negative" }, verdict = "less than 0" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = true, direction = "positive" }, verdict = "greater than 0" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = false, direction = "negative" }, verdict = "less than 0, below the minimum meaningful effect" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = false, direction = "positive" }, verdict = "greater than 0, below the minimum meaningful effect" },
+  { when = { superiority = true, equivalence = true }, verdict = "different from 0 but within ± the floor" },
+  { when = { superiority = false, equivalence = true }, verdict = "equivalent to 0 within ± the floor" },
+  { when = { superiority = false, equivalence = false }, verdict = "inconclusive" },
+]
+
+[questions.w3_ebt]
+# W3, the EBT: n-gram divergence at the largest knob minus at knob 1, per seed, at the
+# largest evaluated mark; D < 0 favours the largest knob; the floor's inputs are item 12's.
+comparisons = [
+  "ngram_divergence largest knob minus knob 1",
+]
+primary_metric = "ngram_divergence"
+minimum_effect = { ngram_divergence = "floor only" }
+parameters = { open = 12 }  # the divergence floor's inputs, measured at item 12's size
+verdicts = [
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = true, direction = "negative" }, verdict = "less than 0" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = true, direction = "positive" }, verdict = "greater than 0" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = false, direction = "negative" }, verdict = "less than 0, below the minimum meaningful effect" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = false, direction = "positive" }, verdict = "greater than 0, below the minimum meaningful effect" },
+  { when = { superiority = true, equivalence = true }, verdict = "different from 0 but within ± the floor" },
+  { when = { superiority = false, equivalence = true }, verdict = "equivalent to 0 within ± the floor" },
+  { when = { superiority = false, equivalence = false }, verdict = "inconclusive" },
+]
+
+[questions.w3_autoregressive]
+# W3, the autoregressive model: n-gram divergence at the largest knob minus at knob 1, per seed, at the
+# largest evaluated mark; D < 0 favours the largest knob; the floor's inputs are item 12's.
+comparisons = [
+  "ngram_divergence largest knob minus knob 1",
+]
+primary_metric = "ngram_divergence"
+minimum_effect = { ngram_divergence = "floor only" }
+parameters = { open = 12 }  # the divergence floor's inputs, measured at item 12's size
+verdicts = [
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = true, direction = "negative" }, verdict = "less than 0" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = true, direction = "positive" }, verdict = "greater than 0" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = false, direction = "negative" }, verdict = "less than 0, below the minimum meaningful effect" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = false, direction = "positive" }, verdict = "greater than 0, below the minimum meaningful effect" },
+  { when = { superiority = true, equivalence = true }, verdict = "different from 0 but within ± the floor" },
+  { when = { superiority = false, equivalence = true }, verdict = "equivalent to 0 within ± the floor" },
+  { when = { superiority = false, equivalence = false }, verdict = "inconclusive" },
+]
+
+[questions.w4_ebt]
+# W4, the EBT: the selection fraction against 0, at the largest evaluated mark.
+comparisons = [
+  "fraction against 0",
+]
+primary_metric = "fraction"
+minimum_effect = { fraction = "floor only" }
+# the floor of C3: 2 points, never below the detectable effect (item 12)
+parameters = { open = 12 }
+verdicts = [
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = true, direction = "negative" }, verdict = "less than 0" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = true, direction = "positive" }, verdict = "greater than 0" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = false, direction = "negative" }, verdict = "less than 0, below the minimum meaningful effect" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = false, direction = "positive" }, verdict = "greater than 0, below the minimum meaningful effect" },
+  { when = { superiority = true, equivalence = true }, verdict = "different from 0 but within ± the floor" },
+  { when = { superiority = false, equivalence = true }, verdict = "equivalent to 0 within ± the floor" },
+  { when = { superiority = false, equivalence = false }, verdict = "inconclusive" },
+]
+
+[questions.w4_autoregressive]
+# W4, the autoregressive model: the selection fraction against 0, at the largest evaluated mark.
+comparisons = [
+  "fraction against 0",
+]
+primary_metric = "fraction"
+minimum_effect = { fraction = "floor only" }
+# the floor of C3: 2 points, never below the detectable effect (item 12)
+parameters = { open = 12 }
+verdicts = [
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = true, direction = "negative" }, verdict = "less than 0" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = true, direction = "positive" }, verdict = "greater than 0" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = false, direction = "negative" }, verdict = "less than 0, below the minimum meaningful effect" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = false, direction = "positive" }, verdict = "greater than 0, below the minimum meaningful effect" },
+  { when = { superiority = true, equivalence = true }, verdict = "different from 0 but within ± the floor" },
+  { when = { superiority = false, equivalence = true }, verdict = "equivalent to 0 within ± the floor" },
+  { when = { superiority = false, equivalence = false }, verdict = "inconclusive" },
+]
+
+[questions.w5_ebt]
+# W5, the EBT: each component minus the identity reference, paired by seed, test
+# BPC (the components are item 21); D > 0: the ablation is worse.
+comparisons = { open = 21 }
+primary_metric = "test_bpc"
+minimum_effect = { test_bpc = "validation_bpc" }
+parameters = {}
+verdicts = [
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = true, direction = "negative" }, verdict = "less than 0" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = true, direction = "positive" }, verdict = "greater than 0" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = false, direction = "negative" }, verdict = "less than 0, below the minimum meaningful effect" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = false, direction = "positive" }, verdict = "greater than 0, below the minimum meaningful effect" },
+  { when = { superiority = true, equivalence = true }, verdict = "different from 0 but within ± the floor" },
+  { when = { superiority = false, equivalence = true }, verdict = "equivalent to 0 within ± the floor" },
+  { when = { superiority = false, equivalence = false }, verdict = "inconclusive" },
+]
+
+[questions.w5_autoregressive]
+# W5, the autoregressive model: each component minus the identity reference, paired by seed, test
+# BPC (the components are item 21); D > 0: the ablation is worse.
+comparisons = { open = 21 }
+primary_metric = "test_bpc"
+minimum_effect = { test_bpc = "validation_bpc" }
+parameters = {}
+verdicts = [
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = true, direction = "negative" }, verdict = "less than 0" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = true, direction = "positive" }, verdict = "greater than 0" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = false, direction = "negative" }, verdict = "less than 0, below the minimum meaningful effect" },
+  { when = { superiority = true, equivalence = false, beyond_minimum_effect = false, direction = "positive" }, verdict = "greater than 0, below the minimum meaningful effect" },
+  { when = { superiority = true, equivalence = true }, verdict = "different from 0 but within ± the floor" },
+  { when = { superiority = false, equivalence = true }, verdict = "equivalent to 0 within ± the floor" },
+  { when = { superiority = false, equivalence = false }, verdict = "inconclusive" },
+]
+
+[questions.item25]
+# Item 25: descriptive; its confirmatory test is W2 (b).
+comparisons = []
+primary_metric = "none"
+minimum_effect = {}
+parameters = {}
+verdicts = []
+
+[questions.item10]
+# Item 10's step sweep: descriptive, BPC and FLOPs per step count, no test.
+comparisons = []
+primary_metric = "none"
+minimum_effect = {}
+parameters = {}
+verdicts = []
+
+[questions.robustness]
+# The warm-up robustness (item 7): descriptive, whether the order changes.
+comparisons = []
+primary_metric = "none"
+minimum_effect = {}
+parameters = {}
+verdicts = []

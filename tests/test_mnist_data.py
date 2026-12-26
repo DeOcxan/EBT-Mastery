@@ -8,7 +8,7 @@ import struct
 import pytest
 import torch
 
-from ebt.tasks import mnist
+from equipoise.tasks import mnist
 
 
 def write_idx(path, values: torch.Tensor) -> None:

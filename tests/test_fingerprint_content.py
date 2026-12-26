@@ -1,7 +1,7 @@
 """The code fingerprint follows the content of every file it covers, and sees every import.
 
-The fingerprint reads imports with `ast` and follows absolute `ebt` imports only (level 0), so a
-relative import would add a dependency that the fingerprint does not cover.
+The fingerprint reads imports with `ast` and follows absolute `equipoise` imports only (level 0),
+so a relative import would add a dependency that the fingerprint does not cover.
 """
 
 import ast
@@ -13,8 +13,8 @@ from pathlib import Path
 
 import pytest
 
-import ebt
-from ebt.fingerprint import PACKAGE, code_fingerprint, fingerprint_files
+import equipoise
+from equipoise.fingerprint import PACKAGE, code_fingerprint, fingerprint_files
 
 EXPERIMENTS = (
     "text_lm",
@@ -47,8 +47,10 @@ def one_byte_changed(content: bytes) -> bytes:
 
 def copied_fingerprint(root: Path):
     """The fingerprint module of a copy of the package under `root`, loaded from the copy."""
-    target = root / "ebt"
-    shutil.copytree(Path(ebt.__file__).parent, target, ignore=shutil.ignore_patterns("__pycache__"))
+    target = root / "equipoise"
+    shutil.copytree(
+        Path(equipoise.__file__).parent, target, ignore=shutil.ignore_patterns("__pycache__")
+    )
     spec = importlib.util.spec_from_file_location("copied_fingerprint", target / "fingerprint.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -70,6 +72,18 @@ def test_changing_one_byte_of_any_covered_file_changes_the_digest(experiment, tm
     assert copy.code_fingerprint(experiment) == original
 
 
+@pytest.mark.parametrize("experiment", EXPERIMENTS)
+def test_changing_only_the_version_leaves_every_fingerprint_unchanged(experiment, tmp_path):
+    copy = copied_fingerprint(tmp_path)
+    original = copy.code_fingerprint(experiment)
+    version = tmp_path / "equipoise" / "version.py"
+    assert version.exists() and version not in copy.fingerprint_files(experiment)
+    text = version.read_text()
+    assert '__version__ = "' in text
+    version.write_text(text.replace('__version__ = "', '__version__ = "9.9.9-', 1))
+    assert copy.code_fingerprint(experiment) == original
+
+
 def test_no_fingerprinted_module_uses_a_relative_import():
     files = sorted({path for name in EXPERIMENTS for path in fingerprint_files(name)})
     assert files
@@ -81,6 +95,6 @@ def test_no_fingerprinted_module_uses_a_relative_import():
                 name = "." * node.level + (node.module or "")
                 relative.append(f"{where}:{node.lineno}: from {name}")
     assert not relative, (
-        "relative imports are not followed by the code fingerprint; use absolute `ebt` imports:\n"
-        + "\n".join(relative)
+        "relative imports are not followed by the code fingerprint; "
+        "use absolute `equipoise` imports:\n" + "\n".join(relative)
     )

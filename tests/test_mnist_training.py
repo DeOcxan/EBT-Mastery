@@ -1,15 +1,11 @@
 """MNIST denoising experiment on the fast tier with synthetic images (method.md section 17)."""
 
 import pytest
-import torch
 
-from ebt.config import Tier
-from ebt.experiments import mnist_denoising, runner
-from ebt.results import read_json
-from support import synthetic_images
-
-CPU = torch.device("cpu")
-
+from equipoise.config import Tier
+from equipoise.experiments import mnist_denoising, runner
+from equipoise.results import read_json
+from support import CPU, synthetic_images
 
 DATA = synthetic_images()
 

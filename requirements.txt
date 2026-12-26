@@ -1,5 +1,8 @@
-# Exact versions. Installed and tested on Python 3.12.8 (macOS, Apple silicon);
-# resolved for Linux x86_64 together with the CPU-only torch wheel.
+# Exact versions. Installed and tested on Python 3.12.8 (macOS, Apple silicon). On Linux x86_64
+# the torch==2.15.0 that pip takes from PyPI is the CUDA 13.2 build, with its CUDA libraries
+# (requirements-cuda.txt, the CUDA environment of v1.1); continuous integration installs the
+# CPU-only wheel of the same version first, from PyTorch's CPU index with --no-deps
+# (.github/workflows/ci.yml), so that this file then adds no CUDA library.
 
 # Runtime
 torch==2.15.0

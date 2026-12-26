@@ -5,10 +5,15 @@ import math
 import pytest
 import torch
 
-from ebt.config import InferenceConfig, PatchTransformerConfig, ThinkingConfig
-from ebt.models.attention import attention
-from ebt.models.mlp import parameter_count
-from ebt.models.patch_transformer import PatchDenoiser, PatchEnergy, sincos_positions, unpatchify
+from equipoise.compute.cost import parameter_count
+from equipoise.config import InferenceConfig, PatchTransformerConfig, ThinkingConfig
+from equipoise.models.attention import attention
+from equipoise.models.patch_transformer import (
+    PatchDenoiser,
+    PatchEnergy,
+    sincos_positions,
+    unpatchify,
+)
 from support import float64_loop
 
 TINY = PatchTransformerConfig(image_size=8, patch=4, dim=8, depth=1, heads=2)

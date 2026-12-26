@@ -11,6 +11,7 @@ energy_ired_k9.png for the smoothest IRED landscape and density_mdn.png.
 import argparse
 import math
 import textwrap
+from functools import partial
 from pathlib import Path
 
 import matplotlib
@@ -19,11 +20,13 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from ebt.experiments.regression_g2 import MODELS
-from ebt.results import RunResult, read_result
-from ebt.statistics import mean_interval
+from equipoise.experiments.cli import require_repository_root
+from equipoise.experiments.regression_g2 import MODELS
+from equipoise.results import RunResult
+from tools import report_common
 from tools.palette import COLORS as TASK_COLORS
-from tools.palette import GRID, MUTED, SURFACE, TEXT
+from tools.palette import MUTED, SURFACE, TEXT
+from tools.report_common import interval, style
 
 LABELS = {
     "regressor": "(a) regressor, MSE",
@@ -50,14 +53,8 @@ COLUMNS = [
 MSE_FLOOR = 2.125
 
 
-def load(directory: Path) -> dict[str, list[RunResult]]:
-    runs = {model: [] for model in MODELS}
-    for path in sorted(directory.glob("*-seed*.json")):
-        result = read_result(path)
-        runs[result.model].append(result)
-    return {
-        model: sorted(results, key=lambda r: r.seed) for model, results in runs.items() if results
-    }
+load = partial(report_common.load, models=MODELS)
+"""The per-seed result files of a directory, by model."""
 
 
 def table(runs: dict[str, list[RunResult]]) -> str:
@@ -74,12 +71,13 @@ def table(runs: dict[str, list[RunResult]]) -> str:
     for model, results in runs.items():
         cells = []
         for key, _ in COLUMNS:
+            # `.get`: a model without a metric of the table (initial_sign_agreement and
+            # mean_move need an initial candidate) shows n/a, as in v1.0.
             values = [r.metrics["test"].get(key) for r in results]
             if any(value is None or math.isnan(value) for value in values):
                 cells.append("n/a")
                 continue
-            mean, half = mean_interval(values)
-            cells.append(f"{mean:.3f} ± {half:.3f}")
+            cells.append(interval(values))
         lines.append(f"| {LABELS[model]} | " + " | ".join(cells) + " |")
     first = next(iter(runs.values()))[0]
     lines += [
@@ -146,20 +144,11 @@ def readouts(runs: dict[str, list[RunResult]]) -> list[str]:
     for key, label in names:
         cells = []
         for metric in ("branch_distance", "on_branch", "positive_branch", "mse"):
-            mean, half = mean_interval([r.metrics[key][metric] for r in runs["mdn"]])
-            cells.append(f"{mean:.3f} ± {half:.3f}")
+            cells.append(interval([r.metrics[key][metric] for r in runs["mdn"]]))
         lines.append(f"| {label} | " + " | ".join(cells) + " |")
-    mean, half = mean_interval([r.metrics["test_nll"]["nll"] for r in runs["mdn"]])
-    lines += ["", f"(a2) test negative log-likelihood: {mean:.3f} ± {half:.3f}."]
+    nll = interval([r.metrics["test_nll"]["nll"] for r in runs["mdn"]])
+    lines += ["", f"(a2) test negative log-likelihood: {nll}."]
     return lines
-
-
-def style(axis) -> None:
-    axis.set_facecolor(SURFACE)
-    axis.grid(color=GRID, linewidth=0.6)
-    axis.set_axisbelow(True)
-    for spine in ("top", "right"):
-        axis.spines[spine].set_visible(False)
 
 
 def plot_predictions(runs: dict[str, list[RunResult]], path: Path) -> None:
@@ -237,6 +226,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("directory", type=Path)
     directory = parser.parse_args().directory
+    require_repository_root()
     runs = load(directory)
     text = table(runs)
     (directory / "table.md").write_text(text)

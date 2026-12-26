@@ -18,25 +18,34 @@ import resource
 import sys
 import time
 from collections.abc import Callable
+from dataclasses import dataclass, replace
 from typing import Any
 
 import torch
 
-from ebt.config import ObjectiveConfig, ThinkingConfig, TrainingConfig, TrainingMode
-from ebt.core.replay import ReplayBuffer
-from ebt.core.thinking import ThinkingLoop
-from ebt.experiments import text_lm
-from ebt.models.text_transformer import CausalTransformer, TextEnergy, TextTransformerConfig
-from ebt.tasks.text import cross_entropy
-from ebt.training.batch import Batch
-from ebt.training.evaluation import predict_ebt, predict_feedforward
-from ebt.training.objectives import EBTObjective, FeedForwardObjective, TrainingObjective
-from ebt.training.optimizer import build_optimizer
+from equipoise.config import (
+    ObjectiveConfig,
+    TextTransformerConfig,
+    TrainingConfig,
+)
+from equipoise.data.batch import Batch
+from equipoise.energy.replay import ReplayBuffer
+from equipoise.energy.thinking import ThinkingLoop
+from equipoise.experiments import cli, text_lm
+from equipoise.inference.evaluation import predict_ebt, predict_feedforward
+from equipoise.metrics.likelihood import cross_entropy
+from equipoise.models.text_transformer import CausalTransformer, TextEnergy
+from equipoise.runtime.seeding import make_generator
+from equipoise.training.accumulate import optimizer_step, trainable_parameters
+from equipoise.training.objectives import EBTObjective, FeedForwardObjective, TrainingObjective
+from equipoise.training.optimizer import build_optimizer, build_schedule
 
 GIB = 2**30
 WARMUP, REPEATS = 2, 5
 """Default training steps per measured step count: warm-up steps, then timed steps."""
 STEP_COUNTS = (2, 3, 4)
+STEP_SIZE = 5.0
+"""α of the measured EBT; the step time does not depend on it."""
 """The EBT's fixed step counts k, each measured with WARMUP + REPEATS training steps."""
 GENERATIONS = 10
 """Timed EBT inferences for the generation time per character."""
@@ -79,16 +88,15 @@ def timed(step: Callable[[], None], warmup: int, repeats: int, device: torch.dev
 def trainer_step(
     objective: TrainingObjective, batch: Batch, generator: torch.Generator, config: TrainingConfig
 ) -> Callable[[], None]:
-    """One training step: loss, backward, gradient clip at 1 and an AdamW step."""
+    """One training step of the v1.0 loop: loss, backward, gradient clip, AdamW and the schedule
+    step (`accumulate.optimizer_step`)."""
     optimizer = build_optimizer(objective.module, objective.loop, config)
-    parameters = [p for p in objective.module.parameters() if p.requires_grad]
+    schedule = build_schedule(optimizer, config)
+    parameters = trainable_parameters(objective.module)
 
     def step() -> None:
         result = objective.batch_loss(batch, generator)
-        optimizer.zero_grad(set_to_none=True)
-        result.loss.backward()
-        torch.nn.utils.clip_grad_norm_(parameters, 1.0)
-        optimizer.step()
+        optimizer_step([(result.loss, 1.0)], parameters, optimizer, config.gradient_clip, schedule)
 
     return step
 
@@ -100,21 +108,38 @@ def parse(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--seq", type=int, required=True)
     parser.add_argument("--batch", type=int, required=True)
     parser.add_argument("--layout", required=True)
-    parser.add_argument("--model", choices=["ebt", "transformer"], required=True)
+    parser.add_argument("--model", choices=list(text_lm.MODELS), required=True)
     parser.add_argument("--warmup", type=int, default=WARMUP)
     parser.add_argument("--repeats", type=int, default=REPEATS)
-    parser.add_argument("--device", default="mps")
+    # A v1.0 tool: the v1.0 devices only (cli.V1_0_DEVICES; v1.0 stays on the CPU and MPS,
+    # method.md section 26.12).
+    parser.add_argument("--device", default="mps", choices=list(cli.V1_0_DEVICES))
     parser.add_argument("--vocabulary", type=int, default=65)
     parser.add_argument("--validation-characters", type=int, default=55_770)
     return parser.parse_args(argv)
 
 
+@dataclass
+class Setting:
+    """What both families of one measured setting share."""
+
+    args: argparse.Namespace
+    device: torch.device
+    config: TextTransformerConfig
+    batch: Batch
+    validation: Batch
+    generator: torch.Generator
+    training: TrainingConfig
+    eval_batch: int
+
+
 def measure(args: argparse.Namespace) -> dict[str, Any]:
     """The record of one setting.
 
-    - Training step (loss, backward, gradient clip, AdamW): mean of `repeats` steps after
-      `warmup` steps. For the EBT the step count k is fixed to 2, 3 and 4 in turn, with replay and
-      the training noise of method.md section 18.4; `step_mean_s` is the mean over the three.
+    - Training step (loss, backward, gradient clip, AdamW, schedule step): mean of `repeats`
+      steps after `warmup` steps. For the EBT the step count k is fixed to 2, 3 and 4 in turn,
+      with replay and the training noise of method.md section 18.4; `step_mean_s` is the mean
+      over the three.
     - Memory: on MPS the driver allocation after the timed steps (the allocator cache is emptied
       before each k and kept during it, so the value includes the peak). On CPU, where there is
       no driver allocation, the peak resident set size of the process; `memory_source` says which.
@@ -125,15 +150,22 @@ def measure(args: argparse.Namespace) -> dict[str, Any]:
     device = torch.device(args.device)
     vocabulary = args.vocabulary
     torch.manual_seed(0)
-    generator = torch.Generator(device=device).manual_seed(1)
+    generator = make_generator(1, device)
     config = TextTransformerConfig(vocabulary, args.dim, args.depth, args.layout)
     tokens = torch.randint(0, vocabulary, (args.batch, args.seq + 1), dtype=torch.uint8).to(device)
-    batch = Batch(tokens[:, :-1], tokens[:, 1:])
     validation_rows = (args.validation_characters - 1) // args.seq
     validation = torch.randint(0, vocabulary, (validation_rows, args.seq + 1), dtype=torch.uint8)
-    validation = Batch(validation[:, :-1], validation[:, 1:]).to(device)
-    training = TrainingConfig(
-        learning_rate=1e-3, train_steps=10, batch_size=args.batch, warmup_steps=0
+    setting = Setting(
+        args=args,
+        device=device,
+        config=config,
+        batch=Batch(tokens[:, :-1], tokens[:, 1:]),
+        validation=Batch(validation[:, :-1], validation[:, 1:]).to(device),
+        generator=generator,
+        training=TrainingConfig(
+            learning_rate=1e-3, train_steps=10, batch_size=args.batch, warmup_steps=0
+        ),
+        eval_batch=text_lm.TIERS[text_lm.Tier.FULL].eval_batch,
     )
     keys = ("dim", "depth", "seq", "batch", "layout", "model", "warmup", "repeats")
     result = {key: getattr(args, key) for key in keys} | {"heads": config.heads}
@@ -141,55 +173,57 @@ def measure(args: argparse.Namespace) -> dict[str, Any]:
     result["vocabulary"] = vocabulary
     result["validation_characters"] = args.validation_characters
     result["memory_source"] = memory_source(device)
-    eval_batch = text_lm.TIERS[text_lm.Tier.FULL].eval_batch
     empty_cache(device)
+    measured = measure_transformer if args.model == "transformer" else measure_ebt
+    return result | measured(setting)
 
-    if args.model == "transformer":
-        model = CausalTransformer(config).to(device)
-        objective = FeedForwardObjective(model, cross_entropy)
-        result["parameters"] = sum(p.numel() for p in model.parameters())
-        step = trainer_step(objective, batch, generator, training)
-        result["step_s"] = timed(step, args.warmup, args.repeats, device)
-        result["peak_driver_gib"] = peak_memory_gib(device)
-        model.eval()
-        start = time.perf_counter()
-        predict_feedforward(model, validation.context, eval_batch)
-        synchronize(device)
-        result["validation_eval_s"] = time.perf_counter() - start
-        return result
 
-    model = TextEnergy(config).to(device)
-    result["parameters"] = sum(p.numel() for p in model.parameters())
+def measure_transformer(setting: Setting) -> dict[str, Any]:
+    """The step time, memory and validation time of the causal transformer."""
+    args, device = setting.args, setting.device
+    model = CausalTransformer(setting.config).to(device)
+    objective = FeedForwardObjective(model, cross_entropy)
+    result: dict[str, Any] = {"parameters": sum(p.numel() for p in model.parameters())}
+    step = trainer_step(objective, setting.batch, setting.generator, setting.training)
+    result["step_s"] = timed(step, args.warmup, args.repeats, device)
+    result["peak_driver_gib"] = peak_memory_gib(device)
+    model.eval()
+    start = time.perf_counter()
+    predict_feedforward(model, setting.validation.context, setting.eval_batch)
+    synchronize(device)
+    result["validation_eval_s"] = time.perf_counter() - start
+    return result
+
+
+def measure_ebt(setting: Setting) -> dict[str, Any]:
+    """The step time and memory at k = 2, 3 and 4, the validation time and the generation time
+    per character of the EBT, with the thinking of the text experiment (`text_lm`) at α = 5."""
+    args, device, vocabulary = setting.args, setting.device, setting.args.vocabulary
+    model = TextEnergy(setting.config).to(device)
+    result: dict[str, Any] = {"parameters": sum(p.numel() for p in model.parameters())}
+    thinking = text_lm.thinking_config(text_lm.Candidate("ebt", 1e-3, STEP_SIZE))
     for k in STEP_COUNTS:
         empty_cache(device)
-        loop = ThinkingLoop(
-            ThinkingConfig(
-                mode=TrainingMode.S2,
-                step_size=5.0,
-                step_size_jitter=2.0,
-                energy_scaled_step=True,
-                steps_min=k,
-                steps_max=k,
-                langevin_std=3.0,
-            )
-        ).to(device)
-        replay = ReplayBuffer(text_lm.REPLAY, torch.Generator().manual_seed(2))
+        loop = ThinkingLoop(replace(thinking, steps_min=k, steps_max=k)).to(device)
+        replay = ReplayBuffer(text_lm.REPLAY, make_generator(2))
 
         def initial(b: Batch, g: torch.Generator) -> torch.Tensor:
             return torch.randn((len(b), args.seq, vocabulary), generator=g, device=device)
 
         objective = EBTObjective(model, loop, cross_entropy, ObjectiveConfig(), initial, replay)
-        step = trainer_step(objective, batch, generator, training)
+        step = trainer_step(objective, setting.batch, setting.generator, setting.training)
         result[f"step_k{k}_s"] = timed(step, args.warmup, args.repeats, device)
         result[f"peak_driver_k{k}_gib"] = peak_memory_gib(device)
     result["step_mean_s"] = sum(result[f"step_k{k}_s"] for k in STEP_COUNTS) / len(STEP_COUNTS)
     model.eval()
-    initial_validation = torch.randn((validation_rows, args.seq, vocabulary), device=device)
+    validation = setting.validation
+    initial_validation = torch.randn((len(validation), args.seq, vocabulary), device=device)
     synchronize(device)
     start = time.perf_counter()
     predict_ebt(
-        model, loop, validation, initial_validation, text_lm.INFERENCE, None, eval_batch, False
-    )
+        model, loop, validation, initial_validation, text_lm.INFERENCE, None, setting.eval_batch,
+        False,
+    )  # fmt: skip
     synchronize(device)
     result["validation_eval_s"] = time.perf_counter() - start
     window = validation.context[:2]

@@ -5,8 +5,8 @@ import math
 import pytest
 import torch
 
-from ebt.tasks.regression import branch_distance, regression_metrics
-from ebt.training.batch import Batch
+from equipoise.data.batch import Batch
+from equipoise.tasks.regression import branch_distance, regression_metrics
 
 
 def test_branch_distance_on_a_branch_at_the_mean_and_halfway():

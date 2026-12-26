@@ -16,40 +16,42 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor
 
-from ebt.config import InferenceConfig, ObjectiveConfig, Tier, TrainingMode
-from ebt.core.cost import PassCount
-from ebt.core.replay import ReplayBuffer
-from ebt.core.thinking import ThinkingLoop, Trajectory
-from ebt.experiments import mnist_denoising, regression_g2
-from ebt.models.mlp import MLPEnergy
-from ebt.models.patch_transformer import PatchEnergy
-from ebt.training.batch import Batch
-from ebt.training.objectives import EBTObjective
+from equipoise.compute.cost import PassCount
+from equipoise.config import InferenceConfig, ObjectiveConfig, Tier, TrainingMode
+from equipoise.data.batch import Batch
+from equipoise.energy.replay import ReplayBuffer
+from equipoise.energy.thinking import ThinkingLoop, Trajectory
+from equipoise.experiments import mnist_denoising, regression_g2
+from equipoise.models.mlp import MLPEnergy
+from equipoise.models.patch_transformer import PatchEnergy
+from equipoise.training.objectives import EBTObjective
 
 
 class ReferenceLoop(ThinkingLoop):
     """The thinking step written directly on the noisy candidate, with the gradient taken there."""
 
-    def _run(
-        self, model, context, initial, *, steps, langevin_std, training, generator, final_energy
-    ) -> Trajectory:
+    def _run(self, model, context, initial, *, draws, policy, final_energy) -> Trajectory:
+        """The random numbers come from `draws` (`ThinkingLoop.draw`: the step count, the
+        jitter of α, then the noise of each step, as the loop draws them)."""
         shape = model.energy_shape(initial)
+        steps = draws.steps
         cost = PassCount()
         with torch.enable_grad():
-            alpha = self.step_size.sample(shape, training, generator).to(initial.dtype)
+            alpha = self.step_size.from_jitter(shape, draws.jitter).to(initial.dtype)
             y = initial
-            candidates, energies = [initial if training else initial.detach()], []
+            candidates, energies = [initial if policy.training else initial.detach()], []
             for i in range(steps):
-                second_order = training and (
+                second_order = policy.training and (
                     self.config.mode is not TrainingMode.S2 or i == steps - 1
                 )
-                if not training or self.config.mode is TrainingMode.S1 or not y.requires_grad:
+                if (
+                    not policy.training
+                    or self.config.mode is TrainingMode.S1
+                    or not y.requires_grad
+                ):
                     y = y.detach().requires_grad_(True)
-                if langevin_std > 0:
-                    noise = torch.randn(
-                        y.shape, generator=generator, dtype=y.dtype, device=y.device
-                    )
-                    y = y + langevin_std * noise
+                if draws.noise[i] is not None:
+                    y = y + draws.noise[i]
                 energy = model.energy(context, model.encode_candidate(y))
                 (gradient,) = torch.autograd.grad(energy.sum(), y, create_graph=second_order)
                 cost.forward += 1
@@ -57,9 +59,9 @@ class ReferenceLoop(ThinkingLoop):
                 cost.second_order += int(second_order)
                 scaled = self.step_size.scale(alpha, energy if second_order else energy.detach())
                 scaled = scaled.reshape(*scaled.shape, *([1] * (y.dim() - scaled.dim())))
-                with torch.set_grad_enabled(training):
+                with torch.set_grad_enabled(policy.training):
                     y = model.after_step(y - scaled * gradient)
-                candidates.append(y if training else y.detach())
+                candidates.append(y if policy.training else y.detach())
                 energies.append(energy if second_order else energy.detach())
             last = None
             if final_energy:

@@ -1,14 +1,37 @@
 """Checks that the package imports and that the installed torch supports second-order gradients."""
 
 import re
+import tomllib
+from pathlib import Path
 
 import torch
 
-import ebt
+import equipoise
+import equipoise.version
+
+PEP_440 = (
+    r"([1-9][0-9]*!)?(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))*((a|b|rc)(0|[1-9][0-9]*))?"
+    r"(\.post(0|[1-9][0-9]*))?(\.dev(0|[1-9][0-9]*))?"
+)
+"""The canonical public version scheme of PEP 440 (its appendix B)."""
 
 
-def test_version_is_semantic():
-    assert re.fullmatch(r"\d+\.\d+\.\d+", ebt.__version__)
+def test_the_version_follows_pep_440():
+    assert re.fullmatch(PEP_440, equipoise.__version__)
+    for valid in ("0.1.0", "0.2.0.dev0", "0.2.0", "1.0rc1", "2.0.post1"):
+        assert re.fullmatch(PEP_440, valid)
+    for invalid in ("0.2.0-dev", "v0.2.0", "0.02.0", "0.2.0.dev"):
+        assert not re.fullmatch(PEP_440, invalid)
+
+
+def test_the_version_has_one_source_read_by_pyproject():
+    """equipoise.version holds __version__; the package re-exports it and pyproject.toml reads
+    it from there."""
+    pyproject = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text())
+    assert pyproject["tool"]["setuptools"]["dynamic"]["version"] == {
+        "attr": "equipoise.version.__version__"
+    }
+    assert equipoise.__version__ is equipoise.version.__version__
 
 
 def test_second_order_gradient_on_cpu():

@@ -8,8 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from tools import text_budget
-from tools.text_budget import DoesNotFit, decide, key, record_key, run_measurement
+from tools import measurement, text_budget
+from tools.measurement import DoesNotFit, key, run_measurement
+from tools.text_budget import decide, record_key
 
 ROOT = Path(__file__).resolve().parents[1]
 ENV = dict(os.environ, PYTHONPATH=f"{ROOT / 'src'}{os.pathsep}{ROOT}", PYTHONDONTWRITEBYTECODE="1")
@@ -91,6 +92,9 @@ class FinishedProcess:
     def communicate(self, timeout=None):
         return "", self.stderr
 
+    def poll(self):
+        return self.returncode
+
 
 @pytest.mark.parametrize(
     ("returncode", "stderr"),
@@ -100,7 +104,7 @@ class FinishedProcess:
 def test_an_out_of_memory_process_is_recorded_as_out_of_memory(
     monkeypatch, tmp_path, returncode, stderr
 ):
-    monkeypatch.setattr(text_budget.subprocess, "Popen", FinishedProcess(returncode, stderr))
+    monkeypatch.setattr(measurement.subprocess, "Popen", FinishedProcess(returncode, stderr))
     with pytest.raises(DoesNotFit) as failure:
         run_measurement(tmp_path, ["measure"], ENV, FIELDS)
     assert failure.value.reason == "out of memory"
@@ -164,3 +168,14 @@ def test_the_command_line_measures_in_order_records_and_resumes(tmp_path):
     assert second.returncode == 0
     assert "start" not in second.stdout  # nothing measured again
     assert {p.name: p.read_bytes() for p in out.iterdir() if p.suffix != ".log"} == before
+
+
+def test_the_v1_0_step_tool_takes_the_v1_0_devices_only():
+    """A v1.0 tool stays on the CPU and MPS (cli.V1_0_DEVICES; method.md section 26.12)."""
+    from tools import text_step_measurement
+
+    given = ["--dim", "8", "--depth", "1", "--seq", "4", "--batch", "1", "--layout", "split",
+             "--model", "transformer"]  # fmt: skip
+    assert text_step_measurement.parse([*given, "--device", "cpu"]).device == "cpu"
+    with pytest.raises(SystemExit):
+        text_step_measurement.parse([*given, "--device", "cuda"])

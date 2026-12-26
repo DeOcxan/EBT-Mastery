@@ -1,6 +1,7 @@
 """Float32-rounding decision for the MPS text-gradient test (tools/mps_text_gradients.py)."""
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -97,9 +98,20 @@ def test_the_command_line_prints_the_decision_and_exits_by_it(tmp_path):
             capture_output=True,
             text=True,
             cwd=ROOT,
+            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
         )
 
     passed = run([row("full"), row("split")])
     assert passed.returncode == 0 and "DECISION: float32 rounding" in passed.stdout
     failed = run([row("full", mps_abs=1e-3), row("split")])
     assert failed.returncode == 1 and "clearly larger" in failed.stdout
+
+
+def test_the_gradient_tool_takes_the_v1_0_devices_only(capsys):
+    """A v1.0 tool stays on the CPU and MPS (cli.V1_0_DEVICES; method.md section 26.12): --device
+    cuda is refused by the parser, before any work; before, any device name was taken."""
+    from tools import mps_text_gradients
+
+    with pytest.raises(SystemExit) as refused:
+        mps_text_gradients.main(["measure", "--device", "cuda"])
+    assert refused.value.code == 2 and "invalid choice: 'cuda'" in capsys.readouterr().err

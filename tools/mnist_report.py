@@ -8,6 +8,7 @@ Outputs in RESULTS_DIR: table.md, examples.png and validation.png.
 """
 
 import argparse
+from functools import partial
 from pathlib import Path
 
 import matplotlib
@@ -16,11 +17,12 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from ebt.experiments.mnist_denoising import MODELS
-from ebt.results import RunResult, read_json, read_result
-from ebt.statistics import mean_interval
+from equipoise.experiments.cli import require_repository_root
+from equipoise.experiments.mnist_denoising import MODELS
+from equipoise.results import RunResult, read_json
+from tools import report_common
 from tools.palette import COLORS as TASK_COLORS
-from tools.palette import GRID, SURFACE, TEXT
+from tools.palette import SURFACE, TEXT
 
 LABELS = {"ebt": "EBT, S1, 2 inference steps", "denoiser": "Feed-forward denoiser"}
 COLORS = TASK_COLORS["mnist"]
@@ -28,23 +30,8 @@ TAIL_STEPS = 2_000
 """Length of the end of training over which the validation curve's change is reported."""
 
 
-def load(directory: Path) -> dict[str, list[RunResult]]:
-    runs = {model: [] for model in MODELS}
-    for path in sorted(directory.glob("*-seed*.json")):
-        result = read_result(path)
-        runs[result.model].append(result)
-    return {model: sorted(r, key=lambda r: r.seed) for model, r in runs.items() if r}
-
-
-def interval(values: list[float], digits: int = 3) -> str:
-    mean, half = mean_interval(values)
-    return f"{mean:.{digits}f} ± {half:.{digits}f}"
-
-
-def passes(counts: dict, examples: int = 1) -> str:
-    return " / ".join(
-        f"{counts[key] / examples:g}" for key in ("forward", "backward", "second_order")
-    )
+load = partial(report_common.load, models=MODELS)
+"""The per-seed result files of a directory, by model."""
 
 
 def table(runs: dict[str, list[RunResult]], search: dict | None) -> str:
@@ -61,20 +48,26 @@ def table(runs: dict[str, list[RunResult]], search: dict | None) -> str:
     ]
     for model, results in runs.items():
         first = results[0]
+        test = [r.metrics["test"] for r in results]
+        cost = first.cost
+        training = report_common.passes(cost["train_total_example_passes"], cost["train_examples"])
         lines.append(
-            f"| {LABELS[model]} | {interval([r.metrics['test']['psnr'] for r in results], 2)} | "
-            f"{interval([r.metrics['test']['smooth_l1'] for r in results], 5)} | "
-            f"{interval([r.metrics['test']['mse'] for r in results], 5)} | "
+            f"| {LABELS[model]} | {report_common.interval([m['psnr'] for m in test], 2)} | "
+            f"{report_common.interval([m['smooth_l1'] for m in test], 5)} | "
+            f"{report_common.interval([m['mse'] for m in test], 5)} | "
             f"{first.parameters['trainable']:,} | "
-            f"{passes(first.cost['train_total_example_passes'], first.cost['train_examples'])} | "
-            f"{passes(first.cost['inference_example_passes_per_example'])} |"
+            f"{training} | "
+            f"{report_common.passes(cost['inference_example_passes_per_example'])} |"
         )
     noisy = next(iter(runs.values()))[0].metrics["test"]["noisy_input_psnr"]
     lines.append(f"| Noisy input | {noisy:.2f} (fixed noise, no spread) | | | | | |")
 
     if "ebt" in runs:
         alphas = [r.history["final_step_size"] for r in runs["ebt"]]
-        lines += ["", f"EBT step size α at the end of training: {interval(alphas, 1)}."]
+        lines += [
+            "",
+            f"EBT step size α at the end of training: {report_common.interval(alphas, 1)}.",
+        ]
     lines += ["", *curve_summary(runs)]
     if search is not None:
         lines += ["", *chosen(search)]
@@ -98,59 +91,38 @@ def curve_summary(runs: dict[str, list[RunResult]]) -> list[str]:
             tail.append(values[-1] - values[start])
             last.append(values[-1] - values[-2])
         falling = sum(change < 0 for change in last)
+        tail_change, last_change = report_common.interval(tail, 6), report_common.interval(last, 6)
         lines.append(
-            f"| {LABELS[model]} | {interval(tail, 6)} | {interval(last, 6)} | "
-            f"{falling} of {len(results)} |"
+            f"| {LABELS[model]} | {tail_change} | {last_change} | {falling} of {len(results)} |"
         )
     return lines
 
 
 def chosen(search: dict) -> list[str]:
-    lines = ["Chosen configurations (search seed 100, validation Smooth L1 after inference):", ""]
-    for model, record in search["models"].items():
-        best = record["chosen"]
-        value = next(e for e in record["tried"] if e["candidate"] == best)["selection_value"]
-        settings = ", ".join(
-            f"{key} {value}"
-            for key, value in sorted(best.items())
-            if key != "model" and value is not None
-        )
-        lines.append(f"- {LABELS[model]}: {settings}; validation Smooth L1 {value:.6f}.")
-    return lines
-
-
-def style(axis) -> None:
-    axis.set_facecolor(SURFACE)
-    axis.grid(color=GRID, linewidth=0.6)
-    axis.set_axisbelow(True)
-    for spine in ("top", "right"):
-        axis.spines[spine].set_visible(False)
+    return report_common.chosen(
+        search,
+        LABELS,
+        "Chosen configurations (search seed 100, validation Smooth L1 after inference):",
+        every_tried=False,
+        line=lambda label, settings, entry, is_chosen: (
+            f"- {label}: {settings}; validation Smooth L1 {entry['selection_value']:.6f}."
+        ),
+    )
 
 
 def plot_validation(runs: dict[str, list[RunResult]], path: Path) -> None:
     """Validation PSNR and Smooth L1 against the training step, one thin line per seed."""
-    figure, axes = plt.subplots(1, 2, figsize=(13, 4.5), facecolor=SURFACE)
-    for axis, key, label in zip(
-        axes, ("validation_psnr", "validation_smooth_l1"), ("PSNR (dB)", "Smooth L1"), strict=True
-    ):
-        style(axis)
-        for model, results in runs.items():
-            for i, r in enumerate(results):
-                axis.plot(
-                    r.history["validation_steps"],
-                    r.history[key],
-                    color=COLORS[model],
-                    linewidth=1.5,
-                    label=LABELS[model] if i == 0 else None,
-                )
-        axis.set_xlabel("training step")
-        axis.set_ylabel(f"validation {label}")
-        axis.legend(frameon=False, fontsize=9)
-    axes[1].set_yscale("log")
-    figure.suptitle("Validation curves, every 500 steps, one line per seed", color=TEXT)
-    figure.tight_layout()
-    figure.savefig(path, dpi=150)
-    plt.close(figure)
+    report_common.plot_validation(
+        runs,
+        path,
+        panels=(("validation_psnr", "validation PSNR (dB)"),
+                ("validation_smooth_l1", "validation Smooth L1")),
+        colors=COLORS,
+        labels=LABELS,
+        title="Validation curves, every 500 steps, one line per seed",
+        figsize=(13, 4.5),
+        log_panels=(1,),
+    )  # fmt: skip
 
 
 def plot_examples(runs: dict[str, list[RunResult]], path: Path) -> None:
@@ -184,6 +156,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("directory", type=Path)
     directory = parser.parse_args().directory
+    require_repository_root()
     runs = load(directory)
     summary = directory / "search.json"
     text = table(runs, read_json(summary) if summary.exists() else None)

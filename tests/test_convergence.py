@@ -2,8 +2,8 @@
 
 import torch
 
-from ebt.config import InferenceConfig, ThinkingConfig
-from ebt.core.analytic import DoubleWellEnergy, QuadraticEnergy
+from analytic import DoubleWellEnergy, QuadraticEnergy
+from equipoise.config import InferenceConfig, ThinkingConfig
 from support import float64_loop
 
 

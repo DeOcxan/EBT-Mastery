@@ -1,12 +1,14 @@
 """Shared training infrastructure on the fast tier (method.md sections 10 and 16)."""
 
 import dataclasses
+import math
 
 import pytest
 import torch
 import torch.nn.functional as F
 
-from ebt.config import (
+from equipoise.compute.cost import PassCount
+from equipoise.config import (
     MLPConfig,
     ObjectiveConfig,
     ReplayConfig,
@@ -15,17 +17,16 @@ from ebt.config import (
     TrainingConfig,
     TrainingMode,
 )
-from ebt.core.cost import PassCount
-from ebt.core.replay import ReplayBuffer
-from ebt.core.thinking import ThinkingLoop
-from ebt.experiments import regression_g2, runner
-from ebt.models.mlp import MLPEnergy
-from ebt.results import read_json, write_result
-from ebt.training.batch import Batch
-from ebt.training.objectives import EBTObjective
-from ebt.training.optimizer import build_optimizer
-
-CPU = torch.device("cpu")
+from equipoise.data.batch import Batch
+from equipoise.energy.replay import ReplayBuffer
+from equipoise.energy.thinking import ThinkingLoop
+from equipoise.experiments import regression_g2, runner
+from equipoise.models.mlp import MLPEnergy
+from equipoise.results import read_json, write_result
+from equipoise.training.objectives import EBTObjective
+from equipoise.training.optimizer import build_optimizer, build_schedule
+from equipoise.training.trainer import train
+from support import CPU
 
 
 @pytest.mark.parametrize("model", regression_g2.MODELS)
@@ -163,3 +164,35 @@ def test_search_and_final_skip_work_already_on_disk(tmp_path):
     assert [e["selection_value"] for e in after["tried"]] == [
         e["selection_value"] for e in before["tried"]
     ]
+
+
+def test_validation_without_an_interval_is_refused_before_training():
+    """validate with validate_every 0 would divide by zero at the first step."""
+    model = MLPEnergy(1, 1, MLPConfig(widths=(8,)))
+    loop = ThinkingLoop(ThinkingConfig(step_size=0.1))
+    ebt = EBTObjective(
+        model, loop, F.mse_loss, ObjectiveConfig(1.0, 0.0), lambda b, g: torch.zeros_like(b.target)
+    )
+    config = TrainingConfig(learning_rate=1e-3, train_steps=2, batch_size=4, warmup_steps=0)
+    before = [p.detach().clone() for p in model.parameters()]
+    with pytest.raises(ValueError, match="validate_every"):
+        train(ebt, Batch(torch.rand(8, 1), torch.rand(8, 1)), config, torch.Generator(),
+              torch.Generator(), validate=dict, validate_every=0)  # fmt: skip
+    assert all(torch.equal(a, b) for a, b in zip(before, model.parameters(), strict=True))
+
+
+def test_the_v1_0_schedule_warms_up_then_decays_by_cosine_to_its_floor():
+    """`build_schedule` at hand points: warm-up over 4 steps, cosine over the remaining 8 steps
+    to 1 / min_lr_scale of the rate."""
+    parameter = torch.nn.Parameter(torch.zeros(1))
+    optimizer = torch.optim.SGD([parameter], lr=1.0)
+    config = TrainingConfig(learning_rate=1.0, train_steps=12, batch_size=1, warmup_steps=4)
+    schedule = build_schedule(optimizer, config)
+    rates = []
+    for _ in range(13):
+        rates.append(optimizer.param_groups[0]["lr"])
+        optimizer.step()
+        schedule.step()
+    assert rates[:4] == pytest.approx([0.25, 0.5, 0.75, 1.0])
+    assert rates[8] == pytest.approx(0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * 0.5)))
+    assert rates[12] == pytest.approx(0.1)

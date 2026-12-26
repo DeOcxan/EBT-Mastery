@@ -10,21 +10,23 @@ from pathlib import Path
 
 import pytest
 
-from tools import text_budget
+from tools import measurement, text_budget
+from tools.measurement import (
+    METAL_OUT_OF_MEMORY,
+    OUT_OF_MEMORY,
+    TIMEOUT,
+    DoesNotFit,
+    key,
+    run_measurement,
+)
 from tools.text_budget import (
     CONFIGS,
     LENGTHS,
-    METAL_OUT_OF_MEMORY,
-    OUT_OF_MEMORY,
     SAMPLE_STEPS,
     STAGE_BUDGET,
-    TIMEOUT,
     Decision,
-    DoesNotFit,
     decide,
-    key,
     record_key,
-    run_measurement,
     section,
 )
 from tools.text_step_measurement import GENERATIONS, REPEATS, STEP_COUNTS, WARMUP
@@ -302,10 +304,13 @@ class FinishedProcess:
     def communicate(self, timeout=None):
         return "", self.stderr
 
+    def poll(self):
+        return self.returncode
+
 
 def ended(monkeypatch, tmp_path, returncode, stderr=""):
     """The reason of the DoesNotFit that run_measurement raises for the ended process."""
-    monkeypatch.setattr(text_budget.subprocess, "Popen", FinishedProcess(returncode, stderr))
+    monkeypatch.setattr(measurement.subprocess, "Popen", FinishedProcess(returncode, stderr))
     with pytest.raises(DoesNotFit) as failure:
         run_measurement(tmp_path, ["measure"], ENV, FIELDS)
     return failure.value.reason
@@ -338,7 +343,7 @@ def test_a_metal_abort_on_a_memory_shortage_is_recorded_as_out_of_memory(
 @pytest.mark.parametrize("returncode", [-6, 134], ids=["signal 6", "exit 134"])
 def test_an_abort_without_a_metal_memory_message_is_a_failure(monkeypatch, tmp_path, returncode):
     monkeypatch.setattr(
-        text_budget.subprocess, "Popen", FinishedProcess(returncode, "failed assertion: other")
+        measurement.subprocess, "Popen", FinishedProcess(returncode, "failed assertion: other")
     )
     with pytest.raises(SystemExit) as stop:
         run_measurement(tmp_path, ["measure"], ENV, FIELDS)
@@ -404,6 +409,11 @@ print(json.dumps(record))
 """
 
 
+COMMAND_LINE_TIMEOUT = 10
+"""Seconds before a measurement is stopped in the command-line test: far below the 60 s of the
+measurement that must time out, and far above the start of the others on a loaded machine."""
+
+
 def test_the_command_line_records_a_timeout_and_a_metal_abort_and_goes_on(tmp_path):
     fake = tmp_path / "fake.py"
     fake.write_text(FAKE)
@@ -417,7 +427,7 @@ def test_the_command_line_records_a_timeout_and_a_metal_abort_and_goes_on(tmp_pa
         "tools.text_budget",
         str(out),
         "--timeout",
-        "1",
+        str(COMMAND_LINE_TIMEOUT),
         "--measure-command",
         f"{sys.executable} {fake}",
     ]
@@ -427,8 +437,8 @@ def test_the_command_line_records_a_timeout_and_a_metal_abort_and_goes_on(tmp_pa
     assert reasons[0] == ("384x6 S256 B64 ebt split", "timeout")
     assert [r for _, r in reasons[1:]] == ["out of memory"] * 3
     text = (out / "section-18.8.md").read_text()
-    assert "Over the time limit of 1 s: 384x6 S256 B64 ebt split." in text
-    assert "one that ran longer than 1 s is stopped" in text
+    assert f"Over the time limit of {COMMAND_LINE_TIMEOUT} s: 384x6 S256 B64 ebt split." in text
+    assert f"one that ran longer than {COMMAND_LINE_TIMEOUT} s is stopped" in text
     assert "the EBT exceeded the time limit (split layout)" in text
     assert json.loads((out / "choice.json").read_text())["dim"] == 256
 

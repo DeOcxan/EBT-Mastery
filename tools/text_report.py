@@ -10,50 +10,37 @@ Outputs in RESULTS_DIR: table.md, samples.md and validation.png.
 
 import argparse
 import math
+from functools import partial
 from pathlib import Path
 
 import matplotlib
 
 matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 
-from ebt.experiments.text_lm import MODELS
-from ebt.results import RunResult, read_json, read_result
-from ebt.statistics import mean_interval
+from equipoise.experiments.cli import require_repository_root
+from equipoise.experiments.text_lm import MODELS
+from equipoise.results import RunResult, read_json
+from tools import report_common
 from tools.palette import COLORS as TASK_COLORS
-from tools.palette import GRID, SURFACE, TEXT
 
 LABELS = {"ebt": "EBT, S2, 4 inference steps", "transformer": "Causal transformer"}
 COLORS = TASK_COLORS["text"]
 
 
-def load(directory: Path) -> dict[str, list[RunResult]]:
-    runs = {model: [] for model in MODELS}
-    for path in sorted(directory.glob("*-seed*.json")):
-        result = read_result(path)
-        runs[result.model].append(result)
-    return {model: sorted(r, key=lambda r: r.seed) for model, r in runs.items() if r}
+load = partial(report_common.load, models=MODELS)
+"""The per-seed result files of a directory, by model."""
 
 
 def interval(values: list[float], digits: int = 3) -> str:
-    if len(values) < 2:
-        return f"{values[0]:.{digits}f} (one seed)"
-    mean, half = mean_interval(values)
-    return f"{mean:.{digits}f} ± {half:.{digits}f}"
-
-
-PASS_KINDS = ("forward", "backward", "second_order")
-
-
-def passes(counts: dict, examples: int = 1) -> str:
-    return " / ".join(f"{counts[key] / examples:g}" for key in PASS_KINDS)
+    """`report_common.interval` with the one-seed form of the text tables."""
+    return report_common.interval(values, digits, one_seed=True)
 
 
 def training_passes(results: list[RunResult]) -> str:
     """Training passes per fresh window: for each kind the mean over the seeds and, where the
     seeds differ, the per-seed range (the EBT's step count varies with its seed)."""
     cells = []
-    for key in PASS_KINDS:
+    for key in report_common.PASS_KINDS:
         values = [
             r.cost["train_total_example_passes"][key] / r.cost["train_examples"] for r in results
         ]
@@ -94,45 +81,41 @@ def table(runs: dict[str, list[RunResult]], search: dict | None) -> str:
             f"{metric(results, 'validation')} | {best_steps} | "
             f"{head.parameters['trainable']:,} | "
             f"{training_passes(results)} | "
-            f"{passes(head.cost['inference_example_passes_per_example'])} |"
+            f"{report_common.passes(head.cost['inference_example_passes_per_example'])} |"
         )
-    ood = first.config.get("ood_text")
-    if ood is not None:
-        lines += [
-            "",
-            f"Out-of-distribution text: {ood['block_characters']:,} characters of Pride and "
-            f"Prejudice after the rule of method.md section 18.1; "
-            f"{ood['dropped']:,} of {ood['novel_characters']:,} characters of the novel "
-            f"({100 * ood['dropped_fraction']:.2f}%) lay outside the vocabulary and were "
-            "dropped.",
-        ]
+    ood = first.config["ood_text"]
+    lines += [
+        "",
+        f"Out-of-distribution text: {ood['block_characters']:,} characters of Pride and "
+        f"Prejudice after the rule of method.md section 18.1; "
+        f"{ood['dropped']:,} of {ood['novel_characters']:,} characters of the novel "
+        f"({100 * ood['dropped_fraction']:.2f}%) lay outside the vocabulary and were "
+        "dropped.",
+    ]
     if search is not None:
         lines += ["", *chosen(search)]
     return "\n".join(lines) + "\n"
 
 
 def chosen(search: dict) -> list[str]:
-    lines = ["Search (seed 100, validation BPC at the best checkpoint), in grid order:", ""]
-    for model, record in search["models"].items():
-        for entry in record["tried"]:
-            settings = ", ".join(
-                f"{key} {value}"
-                for key, value in sorted(entry["candidate"].items())
-                if key != "model" and value is not None
-            )
-            value = entry["selection_value"]
-            shown = "undefined" if value is None else f"{value:.4f}"
-            mark = " (chosen)" if entry["candidate"] == record["chosen"] else ""
-            lines.append(f"- {LABELS[model]}: {settings}; {shown}{mark}")
-    return lines
+    def line(label: str, settings: str, entry: dict, is_chosen: bool) -> str:
+        value = entry["selection_value"]
+        shown = "undefined" if value is None else f"{value:.4f}"
+        return f"- {label}: {settings}; {shown}{' (chosen)' if is_chosen else ''}"
+
+    return report_common.chosen(
+        search,
+        LABELS,
+        "Search (seed 100, validation BPC at the best checkpoint), in grid order:",
+        every_tried=True,
+        line=line,
+    )
 
 
 def samples(runs: dict[str, list[RunResult]]) -> str:
     lines = ["Generated text, seed 0, temperature 1 (illustration, not a metric).", ""]
     for model, results in runs.items():
-        artifacts = results[0].artifacts.get("samples")
-        if artifacts is None:
-            continue
+        artifacts = results[0].artifacts["samples"]  # the lowest seed present, as in v1.0
         lines += [f"## {LABELS[model]}", "", "Prompt:", "", "```", artifacts["prompt"], "```"]
         for i, text in enumerate(artifacts["texts"]):
             lines += ["", f"Sample {i + 1}:", "", "```", text, "```"]
@@ -142,34 +125,22 @@ def samples(runs: dict[str, list[RunResult]]) -> str:
 
 def plot_validation(runs: dict[str, list[RunResult]], path: Path) -> None:
     """Validation BPC against the training step, one thin line per seed."""
-    figure, axis = plt.subplots(figsize=(7, 4.5), facecolor=SURFACE)
-    axis.set_facecolor(SURFACE)
-    axis.grid(color=GRID, linewidth=0.6)
-    axis.set_axisbelow(True)
-    for spine in ("top", "right"):
-        axis.spines[spine].set_visible(False)
-    for model, results in runs.items():
-        for i, r in enumerate(results):
-            axis.plot(
-                r.history["validation_steps"],
-                r.history["validation_bpc"],
-                color=COLORS[model],
-                linewidth=1.5,
-                label=LABELS[model] if i == 0 else None,
-            )
-    axis.set_xlabel("training step")
-    axis.set_ylabel("validation bits per character")
-    axis.legend(frameon=False, fontsize=9)
-    figure.suptitle("Validation curves, one line per seed", color=TEXT)
-    figure.tight_layout()
-    figure.savefig(path, dpi=150)
-    plt.close(figure)
+    report_common.plot_validation(
+        runs,
+        path,
+        panels=(("validation_bpc", "validation bits per character"),),
+        colors=COLORS,
+        labels=LABELS,
+        title="Validation curves, one line per seed",
+        figsize=(7, 4.5),
+    )
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("directory", type=Path)
     directory = parser.parse_args().directory
+    require_repository_root()
     runs = load(directory)
     summary = directory / "search.json"
     text = table(runs, read_json(summary) if summary.exists() else None)

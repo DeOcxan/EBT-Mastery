@@ -3,11 +3,12 @@ message: "If you use this software or its results, please cite it as below."
 type: software
 title: "Equipoise"
 abstract: >-
-  Families of text generation compared at equal training compute, under one protocol, at small
-  scale. Version 1.0 contains an independent small-scale reimplementation of the
-  Energy-Based Transformer (EBT), studied on three tasks (regression with two correct answers,
-  MNIST denoising and a character-level language model on Tiny Shakespeare) and compared with a
-  baseline of the same size on each, at equal parameters and equal training steps. It asks seven
+  A project comparing text-generation families at equal training compute, under one protocol, at
+  small scale; version 1.0 is its first step and contains an independent small-scale
+  reimplementation of the Energy-Based Transformer (EBT), studied on three tasks (regression with
+  two correct answers, MNIST denoising and a character-level language model on Tiny Shakespeare)
+  and compared with a baseline of the same size on each, at equal parameters and equal training
+  steps. It asks seven
   questions on the EBT. Five are answered by their rules: faithful implementation, why use an
   energy, error against thinking steps, energy as a verifier and thinking out of distribution.
   The comparison at equal cost is answered in part, at equal parameters and equal steps only, and

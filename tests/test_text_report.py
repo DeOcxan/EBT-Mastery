@@ -7,9 +7,9 @@ from pathlib import Path
 
 import torch
 
-from ebt.config import Tier
-from ebt.experiments import text_lm
-from ebt.results import write_result
+from equipoise.config import Tier
+from equipoise.experiments import text_lm
+from equipoise.results import write_result
 from test_text_training import DATA
 from tools.text_report import load, training_passes
 

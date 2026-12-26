@@ -3,7 +3,7 @@
 import pytest
 import torch
 
-from ebt.config import InferenceConfig, ThinkingConfig, TrainingMode
+from equipoise.config import InferenceConfig, ThinkingConfig, TrainingMode
 from support import TanhEnergy, float64_loop
 
 STEPS = 3

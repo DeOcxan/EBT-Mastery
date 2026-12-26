@@ -26,15 +26,26 @@ in [method.md](method.md). The labels and quantities are defined in the [glossar
    pretraining with two optimization steps, EBTs used 6.66 times the training FLOPs of a
    comparable Transformer++ ([EBT] Appendix D.5).
 2. Every number is traceable to a result file in the repository and can be rerun with its code.
-3. Before any measurement, each question records its hypothesis, its metric, its minimum
-   meaningful effect (derived from the seed-to-seed spread) and its decision rule.
+3. Before any measurement of a question, the question records its hypothesis, its metric, its
+   minimum meaningful effect and its decision rule. The minimum meaningful effect for superiority
+   is the larger of a practical floor in the metric's units and a noise floor from the blinded
+   pooled spread of the list-fixing pilot ([design.md section 4.5](design.md#45-statistics));
+   equivalence bounds use the practical floor only. Measurements that only fix
+   items of a pre-registration list (hardware time and memory, FLOP counts, the list-fixing pilot
+   and similar; [design.md section 4.9](design.md#49-pre-registration)) are not measurements of a
+   question: they report no difference between families and decide no question. The pilot reports
+   only pooled numbers that ignore the family labels, and its per-run results stay sealed until
+   the confirmatory analysis. It runs after tuning, on each family's tuned configuration; the
+   hypothesis and decision-rule texts are fixed before tuning (decided 27 November 2026;
+   [design.md section 4.9](design.md#49-pre-registration), item 28).
 4. Negative results are published.
 5. An answer is tied to a version and to that version's conditions. A later version adds a new
    answer next to the earlier one and never rewrites it.
 6. No family is favoured. Every family receives the same budget for its own questions: the same
    number of search trials, seeds and ablated components. Every family also gets the same protocol
    and the same rules, and no family's results are reported with more prominence than another's.
-   Time is not a constraint, and equality is the rule. Reason: a favoured family receives better
+   Equality is the rule; a machine-time cap, equal for all families, limits the number of seeds
+   (design.md section 4.5). Reason: a favoured family receives better
    design choices, more tuning effort and more prominent reporting, and each of these biases the
    comparison in its favour.
 7. Every choice and every rejected option is documented with its references
@@ -63,18 +74,23 @@ titles and dates, are in [design.md, References](design.md#references); brackete
 
 In the table, "fixed at v1.x start" means that the entry is an open item of that version's list
 (design.md section 4.9). The Holm family of a question is its tests within one version (design.md
-section 4.5).
+section 4.5). The v1.1 entries were fixed on 29 November 2026 (design.md section 4.9, items 1, 8,
+9, 17, 19, 25 and 29 to 31): every comparison is two-sided, the EBT against the autoregressive
+model, read by superiority (Welch's test with Holm) and by equivalence (TOST at ± the floor with
+Holm) on the same data, with the five outcomes of item 1: "<family> better", "<family> better,
+below the minimum meaningful effect", "different but within ± the floor", "equivalent within ±
+the floor" and "inconclusive". m is the number of comparisons in the Holm family.
 
 | Question | What is compared | Primary metric | Decision rule | Holm family | Version |
 |---|---|---|---|---|---|
-| C1 | Quality at equal training compute | fixed at v1.1 start (likelihood and generation quality, given exact likelihoods, upper bounds and FLM without one) | fixed at v1.1 start | C1, per version | v1.1 |
-| C2 | Quality against inference-time compute | generation quality at the common entropy target | fixed at v1.1 start | C2, per version | v1.1; the comparison of distilled few-step models in v1.3 |
-| C3 | Self-scoring | the error of the candidate chosen by the family's own score, against random and oracle choice; how better candidates are judged fixed at v1.1 start, per family | fixed at v1.1 start | C3, per version | v1.1 |
-| C4 | Out of distribution | fixed at v1.1 start | fixed at v1.1 start | C4, per version | v1.1 |
-| C5 | Ranking against the amount of unique data | fixed at v1.1 start | fixed at v1.1 start | C5, per version | v1.1 |
-| C6 | Cost at inference | latency at two points per family | fixed at v1.1 start | C6, per version | v1.1 |
-| C7 | Training stability and sensitivity | the loss of the primary metric across the common learning-rate grid, and the fraction of diverged runs | fixed at v1.1 start | C7, per version | v1.1 |
-| C8 | Infilling a missing middle span | fixed at v1.1 start | fixed at v1.1 start | C8, per version | v1.2 |
+| C1 | Quality at equal training compute | test BPC, exact for both v1.1 families (item 9); the sample-quality profile at matched entropy is a secondary family | five outcomes (item 1); floor 0.01 | C1: one comparison per compute mark; the profile its own | v1.1 |
+| C2 | Quality against inference-time compute | per seed, the normalized area of generation quality (n-gram divergence, NCD) at the common entropy target over log inference FLOPs per character (item 30) | five outcomes (item 1); the divergence floor | C2: m = 2, at the largest evaluation mark | v1.1; the comparison of distilled few-step models in v1.3 |
+| C3 | Self-scoring | the selection fraction: the chosen candidate's error against random and oracle choice, judged by the character n-gram model (item 8) | five outcomes (item 1); floor 2 points, never below the detectable effect | C3: m = 1, at the largest evaluation mark | v1.1 |
+| C4 | Out of distribution | the ratio of out-of-distribution BPC to test BPC | five outcomes (item 1); floor 0.01 | C4: m = 1, at the largest mark | v1.1 |
+| C5 | Ranking against the amount of unique data | the interaction contrast (EBT − AR at 1M) − (EBT − AR at 90M), test BPC (item 31); the per-prefix differences a secondary family | five outcomes (item 1); floor 0.01 | C5: m = 1; the per-prefix differences their own | v1.1 |
+| C6 | Cost at inference | the medians of the time to first character at batch 1 and of the throughput at the largest batch, at both points; the 90th percentiles a secondary family | five outcomes (item 1); floor ln 1.1 on the log of the time | C6: m = 4; the 90th percentiles their own | v1.1 |
+| C7 | Training stability and sensitivity | per seed, the learning-rate sensitivity of [Wortsman] on test BPC across the common grid (item 17); the fraction of diverged runs reported, not tested | five outcomes (item 1); floor 0.02 | C7: m = 1 | v1.1 |
+| C8 | Infilling a missing middle span | the BPC, or its upper bound "≤", of the missing middle span given prefix and suffix, test split (item 1); spans fixed with item 24 in the v1.2 list | five outcomes (item 1) | C8: each v1.2 family against the fill-in-the-middle autoregressive model | v1.2 |
 | C9 | Backbone: does DeepCrossAttention change the ranking? | that of the pilot, fixed at v1.2 start | fixed at v1.2 start (the pilot's decision rule) | C9, per version | v1.2 (pilot) |
 | C10 | Scale: which family gains more from size? | fixed at v1.4 start | fixed at v1.4 start | C10, per version | v1.4 |
 
@@ -102,6 +118,13 @@ and for diffusion families it is an upper bound, written "≤".
 Scope: the answers of v1.1 to v1.3 hold at the single model size used, which is fixed in the v1.1
 list. The compute-optimal frontier of v1.4 (C10) answers the general question ([design.md section
 4.1](design.md#41-conditions)).
+
+Decided 29 November 2026 (design.md section 4.9, item 9): the primary metric of v1.1 is the test
+BPC, exact for both families, one comparison per compute mark, floor 0.01; the profile at matched
+entropy is a secondary family, not used for C1's verdict. C1 is v1.1's primary question: the
+seeds per family follow its power (item 1). Reason: the BPC is exact for both v1.1 families and
+the established text8 metric; the profile depends on items 8 and 11 and is noisier. v1.2, where
+FLM has no likelihood, fixes its own primary metric (principle 5).
 
 #### C2. Quality against inference-time compute
 
@@ -138,16 +161,30 @@ Decisions, each with its reason:
   SDTT comes from a separate paper and is not included ([design.md section
   2.7](design.md#27-rejected-options)).
 
+Decided 29 November 2026 (design.md section 4.9, item 30): per seed, the normalized area under
+quality against the log of the inference FLOPs per character, over the range common to both
+families, by linear interpolation between knob values and no extrapolation, for the n-gram
+divergence and NCD at the largest evaluation mark (m = 2), after the area under the learning
+curve of [AutoDL]; applying it to inference FLOPs is this project's.
+
 C2 includes a check shared by every family: whether extra iterations change the output at all. The
 recurrent-depth paper reports a training run whose model learned to ignore its recurrent state,
 with the same validation perplexity for 1 and 32 recurrences ([Huginn], "Bad Run 2").
 
 #### C3. Self-scoring
 
-Question: does the model's own score select better candidates? The score is the energy for the
-EBT, the likelihood for the autoregressive family and the family's own confidence for the others.
+Question: does the model's own score select better candidates? The score is, for the EBT, the
+final-step energy of its optimized prediction at each position given the characters before it
+(the quantity of the authors' self-verification; the drawn character enters only the scores of
+later positions, through their context, and the last one enters none), the likelihood of each
+drawn character for the autoregressive family and the family's own confidence for the others.
+The text EBT's energy at one-hot characters is not trained in S2 (no contrastive term), so it is
+not used as a score.
 The confidence score of each family, and how better candidates are judged, are fixed in the list
 of the version in which the family enters ([design.md section 4.9](design.md#49-pre-registration)).
+In v1.1 (decided 29 November 2026, item 8) the character n-gram model of design.md section 4.6,
+its order chosen on validation, judges the candidates, and C3's statistic is the selection
+fraction, at the largest evaluation mark.
 
 #### C4. Out of distribution
 
@@ -162,24 +199,31 @@ passes over each amount follows from the compute marks fixed in the v1.1 list ([
 4.9](design.md#49-pre-registration)). The amounts, about 1M, 10M and 90M characters, are all
 subsets of text8, so that only the amount of unique text changes between them, not its source
 ([design.md section 3](design.md#3-axes)). Tiny Shakespeare is the development set and the corpus
-of the v1.0 regime, not a point of this axis. Related work:
+of the v1.0 regime, not a point of this axis. Decided 29 November 2026 (design.md section 4.9,
+item 31): the primary statistic is the interaction contrast (EBT − autoregressive at the 1M
+prefix) − (EBT − autoregressive at the 90M split), the test BPC at the largest mark both reach,
+since the question is whether the ranking changes with the amount of unique data; a seed's two
+runs are paired within its family, so the per-seed differences of the families are compared by
+Welch's test. Related work:
 
 - [Muennighoff] studies repeated data for autoregressive models;
 - [Prabhudesai] and [Ni] compare diffusion with autoregressive models when data are limited.
 
 #### C6. Cost
 
-Question: what does each family cost at inference? The primary metric is latency: the time to
-first character and the throughput, by batch size. It is measured at two points per family. The
-first is knob value 1. The second is the smallest knob value at which the family reaches a common
-quality level, if it reaches it, and the level is fixed in the v1.1 list ([design.md section
-4.9](design.md#49-pre-registration)). Each family gets the standard inference optimizations of its
-own paper or official code (for the autoregressive model, the key-value cache), declared before
-measuring. Peak memory is supplementary: it is reported with the same conditions, with no decision
-on it. Energy per character is supplementary as well ([design.md section 5](design.md#5-metrics)).
-Reason: the latency of a diffusion model at 1 step and at L steps differs by orders of magnitude,
-so a single point would decide the answer by its choice. Inference optimizations also change the
-ranking ([2510.18480]).
+Question: what does each family cost at inference? The primary metric is latency: the time to first
+character and the throughput, by batch size. It is measured at two points per family. The first is
+knob value 1. The second is the smallest knob value at which the family reaches a common quality
+level, if it reaches it, and the level is fixed in the v1.1 list
+([design.md section 4.9](design.md#49-pre-registration)). Each family is measured in its best exact
+implementation, declared before measuring (design.md section 4.9, item 16): for the autoregressive
+model the key-value cache, for the EBT the cached observed stream with thinking on the newest
+prediction only. C6 times the generation only; the own score is timed apart as a cost of C3. Peak
+memory is supplementary: it is reported with the same conditions, with no decision on it. Energy per
+character is supplementary as well ([design.md section 5](design.md#5-metrics)). Reason: the latency
+of a diffusion model at 1 step and at L steps differs by orders of magnitude, so a single point
+would decide the answer by its choice. Inference optimizations also change the ranking
+([2510.18480]).
 
 #### C7. Training stability and sensitivity to hyperparameters
 
@@ -189,7 +233,12 @@ at its best settings with the learning rate multiplied by 1/4, 1/2, 1, 2 and 4, 
 seeds. C7 reports the loss of the primary metric across this grid and the fraction of diverged
 runs. The spread across tuning trials is not the C7 measure. Reason: families tune different
 hyperparameters, with no common unit and different grid widths. The learning rate exists in every
-family, and a common relative grid makes the spread comparable.
+family, and a common relative grid makes the spread comparable. Decided 29 November 2026
+(design.md section 4.9, item 17): per seed, the learning-rate sensitivity of [Wortsman] (section
+2.2), the mean over the grid of min(BPC, ℓ0) − ℓ*, with ℓ0 the test BPC of the seed's model at
+initialization and ℓ* its lowest BPC on the grid; a run that diverged contributes ℓ0. Reason: the
+worst-case BPC is undefined or arbitrary when a run diverges, and dropping diverged runs would
+hide the instability C7 asks about.
 
 #### C8. Infilling
 
@@ -201,8 +250,8 @@ enter, because the EBT used here is causal and cannot infill.
 #### C9. Backbone
 
 Question: does DeepCrossAttention ([DCA]) change the ranking of the families, or help some
-families more than others? A pilot with 5 seeds comes first, as for every comparison. Its
-families, seeds and threshold are fixed before the pilot. The full grid crossed with every family
+families more than others? A pilot comes first. Its families, seeds and threshold are fixed
+before the pilot, in the v1.2 list. The full grid crossed with every family
 is run only if the effect exceeds the threshold, and that decision does not depend on one family
 only. The decision rule of the pilot is in the v1.2 list ([design.md section
 4.9](design.md#49-pre-registration)). The reason for testing this backbone change only is in
@@ -233,11 +282,17 @@ The autoregressive family is the reference family:
 
 - W1 checks the implementation against the Transformer++ recipe that the EBT paper uses as its
   baseline. The source, its components and the differences of the v1.0 Transformer are in
-  [design.md section 2.1](design.md#21-autoregressive-transformer).
+  [design.md section 2.1](design.md#21-autoregressive-transformer). The checks are in [method.md
+  section 27.1](method.md#271-the-autoregressive-model).
 - W2 tests no claim, because the family is the reference.
+- W3 to W5 have the rules of design.md section 4.9, item 29, each its own Holm family per family
+  (decided 29 November 2026): W3 the n-gram divergence at the largest knob minus at knob 1, W4
+  the selection fraction, W5 each component minus the unablated reference, each tested against
+  0.
 - W3 is best-of-N, with selection by its own likelihood.
 - W4 uses its own likelihood as a score.
-- W5 runs ablations under the equal budget.
+- W5 runs ablations under the equal budget, each against an unablated reference run per family
+  and seed at the same mark, data size and seeds.
 - W6 is streaming generation with a key-value cache (time to first character).
 
 W5 of recurrent depth includes its two control models, a non-looped model with the same parameters
@@ -257,6 +312,66 @@ it follows the paper's image denoising ([EBT] §4.3) and belongs to the EBT fami
 regression task has no counterpart in the EBT paper (method.md section 16.1). It is this project's
 test of the EBT family's distinctive capability, several correct answers for one input (W6). Each
 other family takes tasks from its own paper by the same rule.
+
+### Limitations of v1.1
+
+To be completed with the v1.1 answers. Known before the first measurement (26 and 27 November
+2026):
+
+- The list-fixing pilot sets the minimum effects and δ from pooled numbers of both families. Its
+  blinding hides the difference between the families, but the same analyst designs, runs and
+  analyses the study; the confirmatory analysis is not blinded. Tuning, which comes before the
+  pilot, shows each family's validation scores to that analyst; the texts of the hypotheses and
+  decision rules are therefore fixed before tuning.
+- The blinded pooled standard deviation overstates the seed-to-seed standard deviation by a term
+  that grows with the difference between the families (Gould and Shih 1992; Kieser and Friede
+  2003; [design.md, References](design.md#references)), which makes the superiority threshold
+  conservative. The equivalence bounds do not use it (design.md section 4.5).
+- Colas et al. (2019) report raised false-positive rates for Welch's test at small seed counts:
+  below 5 seeds; for bimodal data below 10; for skewed data at every size. These may be the seed
+  counts this project can afford: the seeds per family follow from the power rule of design.md
+  section 4.5 and the pilot.
+- C5 uses one nested prefix of the training split per unique-data point. How representative each
+  prefix is of text8 is measured before the pilot (the Jensen–Shannon divergence of its word and
+  character 3-gram distributions against 200 random slices; design.md section 4.9, item 28), but
+  one prefix is one draw.
+- Expected, while design.md section 4.9, item 6, is open: the common effective batch size is
+  chosen from the paper's and the authors' values and the hardware, not tuned per family.
+- FLOPs are counted as the implementation executes them, masked attention entries and the EBT's
+  soft input embedding included ([method.md section 22](method.md#22-flop-accounting-v11)); the
+  sensitivity of C1 to this rule is reported (design.md section 4.9, item 4). Each family runs in
+  its best exact implementation (item 16), so the EBT's generation FLOPs are lower than with the
+  authors' full recomputation, which is reported as a comparison.
+- Expected, while design.md section 4.9, item 7, is open: the trial budget is equal per family,
+  so the EBT, whose trial space is larger (the step size besides the learning rate), would get
+  fewer trials per hyperparameter.
+- In C3 the autoregressive score is the likelihood of each drawn character, while the EBT's is
+  the energy of its prediction before the draw ([design.md section
+  4.9](design.md#49-pre-registration), item 13). So the EBT's score at a position does not depend on
+  the character drawn there: two candidates that share the characters before a position get equal
+  scores there from the same initial logits, whatever they draw at it, and the last character of
+  a sample enters no EBT score. The autoregressive score of a position depends on the character
+  drawn at it.
+- The records of `tune` publish each family's validation BPC per trial and seed. When the
+  scoring mark equals the pilot's mark, those values together with the pilot's blinded pooled
+  standard deviation of the validation BPC reveal the within-family standard deviation, which
+  the blinding is meant to hide. This is accepted: every rule that uses the pilot's numbers is
+  fixed before tuning, and the minimum effect follows from them mechanically (design.md section
+  4.5). The sample-quality metrics of the pilot are not exposed this way, since tuning computes
+  none of them.
+- The pilot names its runs by an index on the console, which does not hide the family: the run
+  order is fixed (every seed of one family, then of the other) and each status line shows the
+  training FLOPs, whose step cost differs between the families. So a run that ends early, by a
+  divergence, is visible on the console as a run whose status lines stop early, though no line
+  names it and each invocation reports only how many runs diverged (owner, 2026-11-28).
+- The sensitivity of C1 to the FLOP rule compares at each mark's nominal FLOPs, interpolating
+  each EBT seed between its recounted cooled-down endpoints without extrapolating. A run reaches
+  a mark from below, so at the largest mark the EBT is not measured at a multiplier up to 1, and
+  at the smallest one not at a multiplier above 1: those settings are reported as not measured,
+  a tipping point needs a conclusion at the multiplier 1, and a setting not measured stops its
+  search, so the conclusion is then known only up to the multiplier before it (method.md section
+  22.5).
+- Character-level text only.
 
 ## C. The v1.0 answers
 
@@ -308,12 +423,15 @@ each is testable at the scale of this project, and where it is or will be tested
 | Claim of the abstract | Testable at this scale | v1.0 | Later |
 |---|---|---|---|
 | During training EBTs scale faster than Transformer++, "achieving an up to 35% higher scaling rate with respect to data, batch size, parameters, FLOPs, and depth". | from v1.4: it needs several sizes and budgets | not tested: one model size, one data size | v1.4, the compute-optimal frontier (C10) |
-| "During inference, EBTs improve performance with System 2 Thinking by 29% more than the Transformer++ on language tasks." | yes | G3 measures the text EBT's error against thinking steps; the v1.0 baseline has no inference-time knob | v1.1: C2 and the EBT's W3, with best-of-N as the autoregressive family's knob |
+| "During inference, EBTs improve performance with System 2 Thinking (i.e., extra computation) by 29% more than the Transformer++ on language tasks." | yes | G3 measures the text EBT's error against thinking steps; the v1.0 baseline has no inference-time knob | v1.1: W2 (a), the percent perplexity improvement on the out-of-distribution text from 1 to 4 steps against 0 and against the paper's 29% (design.md section 4.9, item 29); C2 and the EBT's W3, with best-of-N as the autoregressive family's knob |
 | "EBTs outperform Diffusion Transformers on image denoising while using fewer forward passes." | partially tested in v1.0 | MNIST denoising compares the EBT with a one-pass denoiser of the same patch-transformer architecture (method.md section 17.3), not with a multi-step diffusion transformer: test PSNR 27.00 ± 0.03 dB for the EBT (S1, 2 inference steps) against 27.54 ± 0.04 dB for the denoiser, mean over 5 seeds ± half-width of the 95% t-interval ([`results/mnist/denoising/full/table.md`](../results/mnist/denoising/full/table.md)) | a full test against a diffusion transformer is not planned, because the comparison of families is done on text |
 | "EBTs achieve better results than existing models on most downstream tasks given the same or worse pretraining performance, suggesting that EBTs generalize better than existing approaches." | no: not testable with a character-level model | not tested: no downstream tasks | related question: C4 (out of distribution), from v1.1 |
 
 G5 tests a main result of the paper, a larger gain from thinking out of distribution for language
-(§4.1.3, Figure 7), which W2 covers as a central claim of the paper. In v1.0 this effect is not
+(§4.1.3, Figure 7), which W2 covers as a central claim of the paper: in v1.1, W2 (b), the gain from
+1 to 4 steps on the out-of-distribution text minus that on the test split, per seed, against 0
+(design.md section 4.9, items 25 and 29). Self-verification is not tested in BPC: C3 and W4 cover
+it. In v1.0 this effect is not
 observed at this scale ([G5](#g5-does-thinking-help-more-out-of-distribution)).
 
 ### Limitations and threats to validity
@@ -321,8 +439,8 @@ observed at this scale ([G5](#g5-does-thinking-help-more-out-of-distribution)).
 The v1.0 answers hold under these conditions only, and each point limits what they show:
 
 - Small scale and one model size per task. On text the EBT has 6 328 641 and the baseline 6 328 064
-  parameters, the size chosen by the budget rule of method.md section 18.7. On MNIST they have
-  828 033 and 829 968
+  parameters, the size chosen by the budget rule of method.md section 18.7. On MNIST the EBT has
+  828 033 and the denoiser 829 968
   ([`results/mnist/denoising/full/table.md`](../results/mnist/denoising/full/table.md)). On
   regression all models have one size ([G2](#g2-why-use-an-energy)). Whether the results change
   with size is not tested.
@@ -344,22 +462,36 @@ The v1.0 answers hold under these conditions only, and each point limits what th
 - Single-seed searches and reused searches. Every configuration of every search was trained once,
   with seed 100 (method.md sections 16.6, 17.5 and 18.5). The final runs of all three tasks used
   searches written by earlier code. The regression and MNIST searches predate code fingerprints,
-  and the text search has a fingerprint that differs by one line of `generate()`. Every final
+  and the text search has a fingerprint whose code differs from the code of the tag v1.0 by one
+  line of `generate()`. Every final
   result file lists them in `code.reused_stale_files` (method.md section 16.6;
   [reproducing.md](reproducing.md#rerunning-the-final-runs-without-overwriting-v10)).
+- Chosen hyperparameters at an edge of their search grid (from the committed search files). On
+  MNIST the EBT and the baseline at learning rate 3e-3, the highest value of the extended grid
+  (method.md section 17.5). On text the EBT at step size α = 50, the largest of 0.5, 5 and 50, and
+  at learning rate 1.2e-3, the lower of the two learning rates searched
+  ([`results/text/lm/full/search.json`](../results/text/lm/full/search.json)). On regression (a2)
+  at learning rate 1e-3, the lowest of three, and (c4) at 3e-3 and (c5) at 1e-3, each the highest
+  of three ([`results/regression/g2/full/search.json`](../results/regression/g2/full/search.json)).
+  The regression EBTs: (b) at learning rate 1e-3, α 0.1 and σ 0, each the lowest of its grid;
+  (c1) at α 1.0 and σ 0.3, the highest, and learning rate 1e-3, the lowest; (c2) at learning rate
+  3e-3 and α 1.0, the highest, and contrastive weight 0.0005, the lowest; (c3) at learning rate
+  3e-3 and α 1.0, the highest, and λ 0.01, the lowest. A value beyond the edge may give a lower
+  validation loss.
 - The confidence intervals cover training randomness only (initialization, batch order, initial
   candidates, thinking noise). The data are fixed, so data sampling is not covered
   ([G2](#g2-why-use-an-energy)).
 - Evaluation without Langevin noise. Every EBT is evaluated with σ = 0. The authors' text code
-  keeps the training noise at evaluation (method.md section 7 and D12). An evaluation with the
-  training noise is item 27 of the v1.1 list ([design.md section
+  keeps the training noise at evaluation (method.md section 7 and D12). From v1.1 the text EBT
+  is also evaluated with the training noise, σ = 3, as a descriptive comparison outside C1's
+  verdict: item 27 of the v1.1 list, fixed 1 December 2026 ([design.md section
   4.9](design.md#49-pre-registration)).
 - Decisions and revisions made after results had been seen, with dates and reasons in the
   [changelog](../CHANGELOG.md#v10):
   - On 19 November 2026 four models were added to G2, after the first G2 results of (a), (b),
     (c1) and (c2) had been seen. In those results (b) and (c2) predicted near the mean of the two
-    branches, and (c1) diverged. (c3) was added as the remedy for the (c1) divergence. (a2), (c4)
-    and (c5) were added so that G2 compares the main ways of obtaining multimodal predictions,
+    branches, and (c1) diverged. (c3) was added, intended as a remedy for the (c1) divergence. (a2),
+    (c4) and (c5) were added so that G2 compares the main ways of obtaining multimodal predictions,
     rather than the EBT against one regressor.
   - The hypotheses for (a2), (c4) and (c5) were written after a 200-step trial run of each.
   - Before the measurement of 21 November 2026 the wording of item 3 of the text budget rule
@@ -369,7 +501,7 @@ The v1.0 answers hold under these conditions only, and each point limits what th
     values were revised, after the first regression and MNIST G3 and G4 results had been seen.
   - On 23 November 2026 the G5 rule was refined and its outcome texts were set. One
     out-of-distribution value had been measured and seen by then: the text final runs' BPC on the
-    out-of-distribution block at the trained 4 steps.
+    out-of-distribution block at the evaluated 4 steps.
 - One machine, an Apple M5 with 16 GB. Regression ran on the CPU, where a rerun with the same torch
   version on the same platform is byte-identical. MNIST and text ran on MPS, whose training runs
   are not bit-reproducible ([numerics.md, Reproducibility](numerics.md#reproducibility)).
@@ -410,6 +542,17 @@ differences is a relative error of at most 1e-6 (`tests/test_gradients.py`, `TOL
 each other test states its own. A worked example of one thinking step whose numbers can be checked
 by hand is not part of v1.0. It is item 26 of the v1.1 pre-registration list ([design.md section
 4.9](design.md#49-pre-registration)).
+
+Added in v1.1 (28 November 2026):
+
+- The worked example is published in [method.md section
+  5.3](method.md#53-worked-example-one-evaluation-step-of-the-text-ebt-v11). It is one
+  evaluation step of the S2 text loop through the project's `ThinkingLoop`, with every number to
+  6 significant digits.
+- The W1 checks of both text families are in [method.md section
+  27](method.md#27-w1-of-the-text-families-v11): the Transformer++ components of the
+  autoregressive model, and every flag of the EBT's S2 configuration. Each check runs in float64
+  on the CPU and in float32 on MPS.
 
 ### G2. Why use an energy?
 
@@ -523,12 +666,12 @@ Hypothesis: none was recorded in v1.0. The range rule of method.md section 19.2 
 curve.
 
 Measured: the task error against the number of inference steps for each of the three tasks. The
-error is the distance to the nearest branch for regression, the PSNR for denoising and the bits
-per character for the language model. The same trained models are used across step counts, with
-the training mode and step range recorded. The step counts are 1, 2, 4, 8, 16, 32 and 64, with 5
-seeds (method.md section 19.2). The rule divides the step counts into ranges where the error
-falls, stays flat (a change smaller than the spread across seeds) or rises, and reports a range
-that does not occur as absent.
+error is the distance to the nearest branch for regression, the MSE, reported as PSNR (higher is
+better), for denoising and the bits per character for the language model. The same trained models
+are used across step counts, with the training mode and step range recorded. The step counts are 1,
+2, 4, 8, 16, 32 and 64, with 5 seeds (method.md section 19.2). The rule divides the step counts into
+ranges where the error falls, stays flat (a change smaller than the spread across seeds) or rises,
+and reports a range that does not occur as absent.
 
 For regression, an inference-time experiment on the trained (c3) models of G2 also tests whether
 stable inference recovers the branches from the (c3) energy (method.md section 19.3). Without
@@ -551,9 +694,10 @@ and the regression r per step only in the regression table. No range is undefine
 | MNIST EBT | PSNR (dB) | rising 1–64 |
 | text EBT | bits per character | flat 1–64 |
 
-The range labels describe the error, so for MNIST "rising" means that the PSNR falls.
+The range labels describe the error. For MNIST the error is the MSE, reported as PSNR (higher is
+better), so "rising" means that the PSNR falls.
 
-| Model | Step 1 | Trained steps | Step 64 |
+| Model | Step 1 | Evaluated step count | Step 64 |
 |---|---|---|---|
 | MNIST EBT, PSNR (dB) | 27.6317 ± 0.0536 | 27.0003 ± 0.0307 (2 steps) | 17.1189 ± 0.3812 |
 | text EBT, bits per character | 2.3208 ± 0.0218 | 2.3318 ± 0.0222 (4 steps) | 2.3344 ± 0.0215 |
@@ -640,12 +784,12 @@ section 20). Per checkpoint, I = 1 − e₆₄ / e₁, with e_k the error over t
 steps. The error is the mean branch distance r for regression, the MSE behind the PSNR for
 denoising and the perplexity 2^BPC for the language model. I lies in (−∞, 1], so halving the error
 gives 0.5 and doubling it gives −1. Δ = I_OOD − I_ID per seed. With 1 step as the start, Δ
-includes an effect of the starting point, which the errors at the trained step count show
+includes an effect of the starting point, which the errors at the evaluated step count show
 (method.md section 20.2).
 
 The out-of-distribution data were fixed on 23 November 2026, before any out-of-distribution G3
 value was computed. One out-of-distribution value had been measured and seen by then: the text
-final runs' BPC on the out-of-distribution block at the trained 4 steps (method.md section 20):
+final runs' BPC on the out-of-distribution block at the evaluated 4 steps (method.md section 20):
 
 - denoising: the 10 000 test images at noise levels 0.15, 0.2 (primary) and 0.3, against
   training at 0.1;
@@ -672,9 +816,9 @@ Answer (`results/<task>/g5/full/table.md` and `g5.json`; the full tables are in 
 
 - Text. The report words the outcome as "Thinking degrades the result in distribution and out of
   distribution on average; the relative degradation out of distribution is not measurably
-  different. This is not the paper's effect." In plain terms, thinking degrades the result in
-  distribution on its interval. Out of distribution it has no measurable effect, with a mean
-  slightly below 0. The effect the paper reports for language is not observed at this scale.
+  different. This is not the paper's effect." In plain terms, I_ID is below 0 over its whole
+  interval; the I_OOD interval contains 0, so no effect is observed out of distribution. The effect
+  the paper reports for language is not observed at this scale.
 - MNIST at noise 0.2. The report words the outcome as "Thinking degrades the result in both; the
   relative degradation out of distribution is smaller." Δ is above 0 because the degradation is
   smaller, not because thinking helps.
@@ -685,28 +829,30 @@ Answer (`results/<task>/g5/full/table.md` and `g5.json`; the full tables are in 
   of distribution only.
 
 The rule compares 1 step with 64 steps, the comparison fixed in method.md section 20.2, and the
-error at the trained step count is reported for reference only. On text this paired comparison
+error at the evaluated step count is reported for reference only. On text this paired comparison
 detects the small degradation that G3 reports as flat
 ([G3](#g3-how-does-error-scale-with-thinking)).
 
 Observations, descriptive only: the rule does not decide them, and they are not part of the
 answer. MNIST PSNR in dB, means over seeds (the intervals are in method.md section 20.5):
 
-| Data | 1 step | 2 steps (trained) | 64 steps | I_OOD |
+| Data | 1 step | 2 steps (evaluated) | 64 steps | I_OOD |
 |---|---|---|---|---|
 | in distribution, noise 0.1 | 27.6317 | 27.0003 | 17.1189 | |
 | noise 0.15 | 23.6533 | 25.0057 | 17.0532 | −3.5816 |
 | noise 0.2 | 17.6727 | 21.0193 | 16.8408 | −0.2149 |
 | noise 0.3 | 10.8204 | 12.4526 | 14.2262 | 0.5412 |
 
-- (a) Out of distribution, the PSNR rises from 1 step to the trained 2 steps at every level, while
+- (a) Out of distribution, the PSNR rises from 1 step, the step count the MNIST EBT was trained
+  with, to the authors' 2 inference steps at every level, while
   in distribution it falls slightly.
-- (b) I_OOD increases with the noise level, but at 64 steps every level ends in about the same
-  range. Part of the gain at noise 0.3 therefore comes from its very low start at 1 step.
+- (b) I_OOD increases with the noise level, but at 64 steps the levels 0.1 to 0.2 end near 17 dB
+  and 0.3 near 14 dB. Part of the gain at noise 0.3 therefore comes from its very low start at 1
+  step.
 - (c) These observations motivate a question for v1.1 (planned): the effect of thinking at small
   step counts and its dependence on the distance from the training distribution. It is item 25
-  of the v1.1 pre-registration list ([design.md section 4.9](design.md#49-pre-registration)),
-  with status open, and is not answered here.
+  of the v1.1 pre-registration list, fixed on 29 November 2026 as W2 (b) ([design.md section
+  4.9](design.md#49-pre-registration)), and is not answered here.
 
 ### G6. Which training components matter?
 
@@ -738,10 +884,9 @@ Langevin noise, and their code has no image replay buffer (method.md sections 7 
 The v1.0 design planned 5 seeds per variant. For v1.1 the runs per variant are part of the W5
 budget, item 21 of the v1.1 list ([design.md section 4.9](design.md#49-pre-registration)).
 
-Answer: not run in v1.0; G6 moves to W5 ([Status of G6](#status-of-g6)). The planned answer is a
-table of each variant's difference from the full configuration, with the spread across seeds. A
-difference is reported as an effect only if it exceeds that spread. Otherwise it is reported as no
-measurable effect.
+Answer: not run in v1.0; G6 moves to W5 ([Status of G6](#status-of-g6)). From v1.1, W5 follows
+item 1 of the v1.1 list and [design.md section 4.5](design.md#45-statistics) (decided 27 November
+2026); the decision rule itself is written with the texts of item 1 before the pilot.
 
 ### G7. Is the comparison fair at equal cost?
 
@@ -756,8 +901,8 @@ Measured, for each task:
 - the training cost and inference cost of each, counted as forward passes, first-order backward
   passes and second-order backward passes (method.md section 6.3);
 - the error against cost for both models, including a baseline given extra compute that matches
-  the EBT's cost (a larger model or longer training, stated per task). This part is planned for
-  v1.1.
+  the EBT's cost by longer training, stated per task; v1.1 to v1.3 use one model size
+  ([design.md section 4.1](design.md#41-conditions)). This part is planned for v1.1.
 
 In v1.0 only the part at equal parameters and equal steps was measured. The planned answer of
 v1.1 gives plots of error against cost for training and for inference, with the parameter counts
@@ -778,13 +923,13 @@ Sources: [`results/text/lm/full/table.md`](../results/text/lm/full/table.md),
 [`results/regression/g2/full/table.md`](../results/regression/g2/full/table.md). The full text
 table is in [method.md section 18.9](method.md#189-results-of-the-final-runs).
 
-- Text. The two models have 6 328 641 and 6 328 064 parameters and train for T = 2 000 steps on
-  the same fresh windows in the same order per seed. The baseline has the lower mean BPC on every
+- Text. The EBT has 6 328 641 and the baseline 6 328 064 parameters; both train for T = 2 000 steps
+  on the same fresh windows in the same order per seed. The baseline has the lower mean BPC on every
   split. The EBT spends more compute per step: its training passes vary per seed from 4.43875 to
   4.55700, and at inference it makes 4 forward and 4 backward passes per window, against 1 forward
   pass. A pass is also larger for the EBT, because it processes the S + 1 observed tokens and the
   S predicted tokens, against the baseline's S tokens (method.md section 18.3).
-- MNIST. The two models have 828 033 and 829 968 parameters and train for 10 000 steps each. The
+- MNIST. The EBT has 828 033 and the denoiser 829 968 parameters; both train for 10 000 steps. The
   one-pass denoiser has the higher PSNR. The EBT spends a second-order pass per training example
   and two forward and two backward passes at inference.
 - Regression. The models are of the same size ([G2](#g2-why-use-an-energy)). (a) and (b) both

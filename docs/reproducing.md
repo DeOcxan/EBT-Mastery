@@ -1,17 +1,20 @@
-# Reproducing v1.0
+# Reproducing v1.0, and the v1.1 data
 
 How to install the code, get the data and the v1.0 checkpoints, regenerate the published files,
-rerun the experiments and compare a rerun with the committed results. The results themselves are
-summarized in the [README](../README.md) and answered in [questions.md section
+rerun the experiments and compare a rerun with the committed results. The data section also covers
+the download of text8, the data of v1.1, which no v1.1 experiment uses yet. The results themselves
+are summarized in the [README](../README.md) and answered in [questions.md section
 C](questions.md#c-the-v10-answers).
 
 ## Installation
 
 Tested on Python 3.12 (3.12.8 on macOS, Apple silicon; 3.12 on Linux x86_64 in continuous
 integration); `requires-python` is `>=3.12`. Run every command from the repository root: the
-default paths of the data and the results are relative to the working directory (`data/`,
-`results/`), and the tools are run as modules of the `tools` package of the repository root
-(`python -m tools.<name>`).
+default paths of the data, the results and the checkpoints are relative to the working directory
+(`data/`, `results/`, `checkpoints/`), and the tools are run as modules of the `tools` package of
+the repository root (`python -m tools.<name>`). Started in another directory, an experiment or a
+report tool stops before it reads or writes anything and names the directory; the root is the
+directory whose `pyproject.toml` names the project `equipoise-lm`.
 
 macOS on Apple silicon (MPS):
 
@@ -33,25 +36,39 @@ pip install --no-deps -e .
 ```
 
 `requirements.txt` pins every package, including the dependencies of the dependencies. Both
-blocks install the package `ebt` (`src/ebt`) in editable mode (`-e`). `pyproject.toml` lists
-torch, numpy and matplotlib at the pinned versions, and `pip install -e '.[dev]'` adds pytest and
-ruff.
+blocks install the package `equipoise` (`src/equipoise`) in editable mode (`-e`). `pyproject.toml`
+lists torch, numpy and matplotlib at the pinned versions, and `pip install -e '.[dev]'` adds pytest
+and ruff. The energy measurement of item 23 (method.md section 26.11) needs the optional extra
+`energy`, zeus-apple-silicon 1.1.0 (`pip install -e '.[energy]'`, or `pip install
+zeus-apple-silicon==1.1.0`); without it the chip's energy is recorded as null with the reason.
+On an NVIDIA GPU, the extra `cuda` (nvidia-ml-py 13.615.71 for NVML's readings, Zeus 0.17.0 for
+the GPU's energy counter) and the CUDA build of torch are installed from `requirements-cuda.txt`,
+which pins them with Zeus's dependencies for Linux x86_64 ([Running v1.1 on an NVIDIA GPU
+(RunPod)](#running-v11-on-an-nvidia-gpu-runpod)); without nvidia-ml-py the NVML figures are null
+with the reason.
 
-Use the editable install, or put the source on the path with `export PYTHONPATH=src:.`, for every
-command that reads or writes checkpoints. `src/ebt/checkpoints.py` finds the repository root from
-its own location. With a non-editable install (`pip install .`) that location is inside the
-environment, so the checkpoints would be read from and written to a directory there, not to
-`checkpoints/` of the repository. The tests are not affected: pytest puts `src` first on the path
-(`pythonpath` in `pyproject.toml`), so they import the repository's source even when continuous
-integration installs the package without `-e`. Devices are `--device mps` and `--device cpu` only;
-there is no CUDA path, and on Linux every command uses `--device cpu`.
+The checkpoints are read from and written to directories relative to the working directory
+([How the experiments treat existing files](#how-the-experiments-treat-existing-files)), so an
+editable and a non-editable install (`pip install .`) write to the same place. Pytest puts `src`
+first on the path (`pythonpath` in `pyproject.toml`), so the tests import the repository's source
+even when continuous integration installs the package without `-e`. The v1.0 experiments take
+`--device mps` and `--device cpu` only, and on Linux every v1.0 command uses `--device cpu`. The
+v1.1 text8 experiments and the Stage 1 measurements also take `--device cuda`, on an NVIDIA GPU
+with the CUDA environment of `requirements-cuda.txt` ([Running v1.1 on an NVIDIA GPU
+(RunPod)](#running-v11-on-an-nvidia-gpu-runpod); method.md section 26.12).
 
-Package name and version. The distribution is named `equipoise-lm`, and the import package keeps
-the name `ebt`, the EBT implementation it started as. Renaming it would change its source files and
-with them the code fingerprints of every result. For the same reason the code version stays 0.1.0:
-`src/ebt/__init__.py`, which holds `__version__`, is hashed into every code fingerprint, so
-changing it would make every v1.0 result stale. Release v1.0 is code version 0.1.0, the version
-recorded in the `environment` field of every result file.
+Package name and version. The distribution is named `equipoise-lm` and the import package
+`equipoise`. In release v1.0 the import package was named `ebt`, after the EBT implementation the
+project started as; the tag v1.0 and the Zenodo record keep that name. It was renamed after v1.0 so
+that no family gives its name to the project (CHANGELOG.md). The rename changed the source files and
+with them the code fingerprint of every experiment, so the v1.0 results and checkpoints carry
+fingerprints of the code at the tag v1.0. The committed v1.0 result files record the code version
+under the key `ebt` of their `environment` field, and they are not rewritten; files written since
+the rename record it under the key `equipoise`. Release v1.0 is code version 0.1.0. Until the
+release of v1.1 the version is the PEP 440 development release 0.2.0.dev0, so that v1.1 runs made
+before the release do not record 0.1.0; it becomes 0.2.0 at the release
+([design.md section 4.9](design.md#49-pre-registration)). The version is held in
+`src/equipoise/version.py`, which is excluded from every code fingerprint.
 
 ## Data
 
@@ -64,7 +81,7 @@ before use; a file with another checksum is refused.
 | MNIST test images | `data/mnist/raw/t10k-images-idx3-ubyte.gz` | <https://ossci-datasets.s3.amazonaws.com/mnist/t10k-images-idx3-ubyte.gz> | as above |
 | Tiny Shakespeare | `data/text/raw/tinyshakespeare.txt` | <https://raw.githubusercontent.com/karpathy/char-rnn/master/data/tinyshakespeare/input.txt>; the file is `input.txt` in its source and is saved under the expected name | Shakespeare's text is in the public domain; the char-rnn repository that distributes the file has no licence file ([Tiny Shakespeare], method.md section 18.1) |
 | Pride and Prejudice (out-of-distribution text) | `data/text/raw/pg1342.txt` | <https://gutenberg.pglaf.org/cache/epub/1342/pg1342.txt> | public domain in the USA; use of the file is subject to the Project Gutenberg terms (<https://www.gutenberg.org/policy/license.html>) |
-| text8 (v1.1, planned) | not used in v1.0 | <http://mattmahoney.net/dc/textdata.html> ([design.md, References](design.md#references)) | the text is derived from English Wikipedia, whose text is licensed under CC BY-SA and the GFDL |
+| text8 (v1.1; not used in v1.0) | `data/text8/text8.zip` and the extracted `data/text8/text8` | <http://mattmahoney.net/dc/text8.zip>, described at <https://mattmahoney.net/dc/textdata.html> ([design.md, References](design.md#references)) | the text is derived from English Wikipedia, whose text is licensed under CC BY-SA and the GFDL |
 
 ```sh
 mkdir -p data/mnist/raw data/text/raw
@@ -74,11 +91,21 @@ curl -L -o data/text/raw/tinyshakespeare.txt https://raw.githubusercontent.com/k
 curl -L -o data/text/raw/pg1342.txt https://gutenberg.pglaf.org/cache/epub/1342/pg1342.txt
 ```
 
-The SHA-256 values of the MNIST files are in `src/ebt/tasks/mnist.py` (`SHA256`); those of the two
-text files are in `src/ebt/tasks/text.py` and are listed in method.md section 18.1. The files from
-these four sources matched them on 23 November 2026. The Gutenberg file used in v1.0 was
-downloaded on 20 November 2026; if the source changes the file, its checksum differs and the text
-task refuses it. The regression task generates its data and needs no file.
+text8 is fetched and extracted by the package, which checks the size and SHA-256 of the zip and
+the length, symbols and SHA-256 of the extracted file (method.md section 21.1). Run it from the
+repository root; it stops before it writes anything elsewhere:
+
+```sh
+python -m tools.download_text8
+```
+
+The SHA-256 values of the MNIST files are in `src/equipoise/tasks/mnist.py` (`SHA256`); those of the
+two text files are in `src/equipoise/tasks/text.py` and are listed in method.md section 18.1; those
+of text8 are in `src/equipoise/tasks/text8.py` and method.md section 21.1. The files from the first
+four sources matched them on 23 November 2026, and the text8 files on 25 November 2026. The
+Gutenberg file used in v1.0 was downloaded on 20 November 2026; if the source changes the file, its
+checksum differs and the text task refuses it. The regression task generates its data and needs no
+file.
 
 ## The v1.0 checkpoints
 
@@ -148,15 +175,15 @@ experiments also need the checkpoints.
 | `results/text/lm/full/`: `table.md`, `samples.md`, `validation.png` | `python -m tools.text_report results/text/lm/full` | no |
 | `results/<task>/g5/full/`: `g5.json`, `table.md` | `python -m tools.g5_report` | no |
 | `results/g3_steps.png` | `python -m tools.g3_figure` | no |
-| per-seed results, `search.json` and `search/` of `results/regression/g2/full/`, `results/mnist/denoising/full/` and `results/text/lm/full/` | `python -u -m ebt.experiments.regression_g2`, `mnist_denoising` or `text_lm` ([below](#rerunning-the-final-runs-without-overwriting-v10)) | data (MNIST and text); writes the checkpoints |
-| `results/<task>/g3_g4/full/`: per-seed results, `summary.json`, `table.md` | `python -u -m ebt.experiments.inference_g3_g4` ([below](#rerunning-g3-g4-and-g5-from-the-checkpoints)) | checkpoints and data |
-| `results/<task>/g5/full/` (MNIST: `noise-<level>/`): per-seed results, `summary.json` | `python -u -m ebt.experiments.inference_g5` ([below](#rerunning-g3-g4-and-g5-from-the-checkpoints)) | checkpoints and data |
+| per-seed results, `search.json` and `search/` of `results/regression/g2/full/`, `results/mnist/denoising/full/` and `results/text/lm/full/` | `python -u -m equipoise.experiments.regression_g2`, `mnist_denoising` or `text_lm` ([below](#rerunning-the-final-runs-without-overwriting-v10)) | data (MNIST and text); writes the checkpoints |
+| `results/<task>/g3_g4/full/`: per-seed results, `summary.json`, `table.md` | `python -u -m equipoise.experiments.inference_g3_g4` ([below](#rerunning-g3-g4-and-g5-from-the-checkpoints)) | checkpoints and data |
+| `results/<task>/g5/full/` (MNIST: `noise-<level>/`): per-seed results, `summary.json` | `python -u -m equipoise.experiments.inference_g5` ([below](#rerunning-g3-g4-and-g5-from-the-checkpoints)) | checkpoints and data |
 | `results/text/measurements-2026-11-20/` | a measurement script that is not in the repository (method.md section 18.8) | an MPS device |
 | `results/text/measurements-2026-11-21/budget/` | `python -m tools.text_budget OUTPUT_DIR` (method.md sections 18.7 and 18.8); `section-18.8.md` is regenerated as [below](#regenerating-section-188md) | an MPS device to measure; none to regenerate |
 | `results/text/measurements-2026-11-21/mps-gradients/` | `python -m tools.mps_text_gradients measure > mps-diag.jsonl`, then `python -m tools.mps_text_gradients decide mps-diag.jsonl > mps-decision.txt` ([numerics.md](numerics.md#tolerance-policy)) | an MPS device to measure; none to decide |
 
-The regression task generates its data, so its experiments need the checkpoints only. To
-regenerate the files of the report tools:
+The regression task generates its data, so its training needs nothing; only its G3, G4 and G5
+runs need the checkpoints. To regenerate the files of the report tools:
 
 ```sh
 python -m tools.regression_g2_report results/regression/g2/full
@@ -167,10 +194,17 @@ python -m tools.g3_figure
 ```
 
 `tests/test_published_reports.py` regenerates every `table.md` and the JSON reports, the
-`summary.json` of G3 and G4 and the `g5.json` of G5, from the committed per-seed files into a
-temporary directory. It compares each with the committed file, JSON number by number and tables
-character by character, on the CPU without checkpoints or data. It does not compare
-`samples.md`, the `summary.json` files of G5 or the figures.
+`summary.json` of G3 and G4, the `summary.json` of every G5 directory, the `g5.json` of G5 and
+`samples.md`, from the committed per-seed files into a temporary directory. It compares each
+with the committed file, JSON value by value with the same type and floats to a relative 1e-12,
+text character by character, on the CPU without checkpoints or data. It also compares every
+`tried` entry of each `search.json` with its file under `search/`, and checks the SHA-256 of
+every input (every file of the manifest's directories other than the regenerated reports and
+the figures: the per-seed result files, the `search.json` files, the search entries under
+`search/` and the measurement files) against the committed manifest
+`tests/data/v1_0_inputs.sha256`; files of other directories, such as those of v1.1 runs, are not
+part of it. It does not compare the
+figures.
 
 ### Regenerating section-18.8.md
 
@@ -190,83 +224,127 @@ there.
 
 ## How the experiments treat existing files
 
-`src/ebt/experiments/runner.py`:
+`src/equipoise/experiments/runner.py`:
 
-- `--output DIR` moves only the results. Without it, results go to this repository, in place over
-  the v1.0 files: `results/regression/g2/full/`, `results/mnist/denoising/full/` and
-  `results/text/lm/full/`. Checkpoints are always written to the repository, with or without
-  `--output`: `checkpoints/regression_g2/full/`, `checkpoints/mnist_denoising/full/` and
-  `checkpoints/text_lm/full/` (`src/ebt/checkpoints.py`). The training experiments have no
-  `--checkpoints` flag in v1.0.
+- Paths (`src/equipoise/experiments/cli.py`). Without `--output`, results go to this repository,
+  in place over the v1.0 files: `results/regression/g2/full/`, `results/mnist/denoising/full/` and
+  `results/text/lm/full/`, and checkpoints to `checkpoints/regression_g2/full/`,
+  `checkpoints/mnist_denoising/full/` and `checkpoints/text_lm/full/`. With `--output DIR`, results
+  go to `DIR` and checkpoints to `DIR/checkpoints/`. `--checkpoints DIR` sets the checkpoint
+  directory in both cases. The training experiments write their checkpoints there; G3, G4 and G5
+  read them from there.
 - A search configuration whose file exists is not run again. A final run is skipped only if its
   result file holds the chosen configuration and the current code fingerprint and its checkpoint
-  exists with that fingerprint. Otherwise it is trained again and both files are replaced.
+  exists with that fingerprint. Otherwise it is trained again and both files are replaced, except
+  a result file written by other code, such as a published v1.0 file: that stops the stage before
+  any work, with or without `--reuse-stale`, unless `--replace-other-code` is given (below).
 - Code fingerprint: every search entry, choice and result file records the SHA-256 of the source
-  files that compute it (`src/ebt/fingerprint.py`; method.md section 16.6). An entry or choice
+  files that compute it (`src/equipoise/fingerprint.py`; method.md section 16.6). An entry or choice
   with another fingerprint or none is stale.
 - A stage that would use a stale search entry or choice stops before any work and lists them.
-  With `--reuse-stale` it uses them as they are, without recomputing them, and lists them in
-  `code.reused_stale_files` of every result file it writes.
+  With `--reuse-stale` it uses them as they are, without recomputing them, and records the reuse:
+  the search stage in `reused_stale_files` of search.json; the final stage in
+  `code.reused_stale_files` of each per-seed result file, for that file's model; G3, G4 and G5 in
+  `reused_stale_files` of their summary.json.
 
-Warning: a final or full rerun on a machine that holds the v1.0 checkpoints overwrites them, also
-with `--output`. That makes the v1.0 G3, G4 and G5 results stale (they belong to the old
-checkpoints) and removes the checkpoints that G3, G4 and G5 use.
+Warning: a final or full rerun with `--replace-other-code` and without `--output` and
+`--checkpoints`, on a machine that holds the v1.0 checkpoints, overwrites them. That makes the v1.0 G3, G4 and G5 results stale (they belong to
+the old checkpoints) and removes the checkpoints that G3, G4 and G5 use.
 
 ## Rerunning the final runs without overwriting v1.0
 
 The v1.0 final runs of all three tasks reused searches written by other code. The regression and
 MNIST searches were recorded before code fingerprints existed. The text search was recorded under
-the fingerprint f448d4e81408, which differs from the current text code by one line of `generate()`
+the fingerprint f448d4e81408, which differs from the text code of the tag v1.0 by one line of
+`generate()`
 (method.md section 18.5). Every v1.0 final result file lists them in `code.reused_stale_files`, so
 `--reuse-stale` is needed to rerun the final runs from the v1.0 searches.
 
 To rerun them without touching the v1.0 files:
 
-1. Move `checkpoints/` aside, for example to `../equipoise-v1.0-checkpoints/`. Training has no
-   `--checkpoints` flag in v1.0 and always writes to `checkpoints/` of the repository.
-2. Copy each experiment's `search.json` and `search/` into a new output directory.
-3. Run `--stage final --reuse-stale` with `--output` set to that directory, and the report tool on
-   it.
+1. Copy each experiment's `search.json` and `search/` into a new output directory.
+2. Run `--stage final --reuse-stale` with `--output` set to that directory, and the report tool on
+   it. The checkpoints go to `checkpoints/` inside that directory, not to `checkpoints/` of the
+   repository.
 
 ```sh
-mv checkpoints ../equipoise-v1.0-checkpoints
 for e in regression/g2 mnist/denoising text/lm; do
   mkdir -p "../equipoise-rerun/$e/full"
   cp -R "results/$e/full/search.json" "results/$e/full/search" "../equipoise-rerun/$e/full/"
 done
 
-python -u -m ebt.experiments.regression_g2 --tier full --device cpu --stage final --reuse-stale --output ../equipoise-rerun/regression/g2/full
+python -u -m equipoise.experiments.regression_g2 --tier full --device cpu --stage final --reuse-stale --output ../equipoise-rerun/regression/g2/full
 python -m tools.regression_g2_report ../equipoise-rerun/regression/g2/full
 
-python -u -m ebt.experiments.mnist_denoising --tier full --device mps --stage final --reuse-stale --output ../equipoise-rerun/mnist/denoising/full
+python -u -m equipoise.experiments.mnist_denoising --tier full --device mps --stage final --reuse-stale --output ../equipoise-rerun/mnist/denoising/full
 python -m tools.mnist_report ../equipoise-rerun/mnist/denoising/full
 
-python -u -m ebt.experiments.text_lm --tier full --device mps --stage final --reuse-stale --output ../equipoise-rerun/text/lm/full
+python -u -m equipoise.experiments.text_lm --tier full --device mps --stage final --reuse-stale --output ../equipoise-rerun/text/lm/full
 python -m tools.text_report ../equipoise-rerun/text/lm/full
 ```
 
 On Linux use `--device cpu` for MNIST and text as well. The new checkpoints are written to
-`checkpoints/`. To evaluate them, run G3, G4 and G5 as below; to return to the v1.0 checkpoints,
-move the new `checkpoints/` aside and move `../equipoise-v1.0-checkpoints` back.
+`../equipoise-rerun/<experiment directory>/full/checkpoints/`; to evaluate them, run G3, G4 and G5
+with the commands of the current code below.
 
-Without `--output` the commands write the results in place, over the v1.0 files. `--stage search`
-or `--stage all` would stop at the stale search entries. With `--reuse-stale` they would also run,
-under the current code, the regression configurations that v1.0 recorded only in `search.json`
-(models (a), (b), (c1) and (c2)). In a new directory without the copied search, `--stage all` runs
+Without `--output` the commands would write the results in place, over the v1.0 files: they stop
+before any work at the v1.0 final result files, unless `--replace-other-code` is given.
+`--stage search` or `--stage all` would stop at the stale search entries. With `--reuse-stale`
+and `--replace-other-code` they would also run, under the current code, the regression
+configurations that v1.0 recorded only in `search.json` (models (a), (b), (c1) and (c2)). In a new directory without the copied search, `--stage all` runs
 the whole search under the current code and then the final runs with its choice. That is not what
 v1.0 ran, and the choice may differ.
 
 ## Rerunning G3, G4 and G5 from the checkpoints
 
-Questions G3 and G4 on the final checkpoints, without training (method.md section 19). They read
-the checkpoints by default from the three `checkpoints/` directories above (`--checkpoints` sets
-another directory). Always write a rerun to a new directory with `--output`, which moves the
-results only, so that the committed v1.0 results stay as they are:
+The v1.0 results are reproduced at the tag v1.0 with the checkpoints of the v1.0 release. The
+current code refuses checkpoints written by other code, by design: the v1.0 checkpoints carry the
+code fingerprints of the tag v1.0 ([Installation](#installation), package name and version), and
+the commands of the current code below stop on them and list them. Check out the tag next to this
+repository, install it in its own environment as in its Installation section (on Linux with the
+CPU-only wheel first), put the data into its `data/` as in [Data](#data) and the v1.0 checkpoints
+into its root as in [The v1.0 checkpoints](#the-v10-checkpoints), and run there:
 
 ```sh
+git clone --branch v1.0 https://github.com/DeOcxan/equipoise-lm.git ../equipoise-lm-v1.0
+cd ../equipoise-lm-v1.0
+python3 -m venv .venv
+source .venv/bin/activate
+# Linux, CPU only: pip install --no-deps --index-url https://download.pytorch.org/whl/cpu torch==2.15.0
+pip install -r requirements.txt
+pip install --no-deps -e .
+mkdir -p data/mnist/raw data/text/raw
+curl -L -o data/mnist/raw/train-images-idx3-ubyte.gz https://ossci-datasets.s3.amazonaws.com/mnist/train-images-idx3-ubyte.gz
+curl -L -o data/mnist/raw/t10k-images-idx3-ubyte.gz https://ossci-datasets.s3.amazonaws.com/mnist/t10k-images-idx3-ubyte.gz
+curl -L -o data/text/raw/tinyshakespeare.txt https://raw.githubusercontent.com/karpathy/char-rnn/master/data/tinyshakespeare/input.txt
+curl -L -o data/text/raw/pg1342.txt https://gutenberg.pglaf.org/cache/epub/1342/pg1342.txt
+gh release download v1.0 --repo DeOcxan/equipoise-lm
+shasum -a 256 -c SHA256SUMS
+for f in checkpoints-*-full.tar.gz; do tar -xzf "$f"; done
 python -u -m ebt.experiments.inference_g3_g4 --task regression --tier full --device cpu --output ../equipoise-rerun/regression/g3_g4/full
 python -u -m ebt.experiments.inference_g3_g4 --task mnist --tier full --device mps --output ../equipoise-rerun/mnist/g3_g4/full
 python -u -m ebt.experiments.inference_g3_g4 --task text --tier full --device mps --output ../equipoise-rerun/text/g3_g4/full
+python -u -m ebt.experiments.inference_g5 --task regression --tier full --device cpu --output ../equipoise-rerun/regression/g5/full
+python -u -m ebt.experiments.inference_g5 --task mnist --tier full --device mps --output ../equipoise-rerun/mnist/g5/full
+python -u -m ebt.experiments.inference_g5 --task text --tier full --device mps --output ../equipoise-rerun/text/g5/full
+python -m tools.g5_report --results ../equipoise-rerun
+```
+
+At the tag the package is named `ebt`. On Linux use `--device cpu` for MNIST and text.
+
+The commands of the current code evaluate checkpoints written by the current code, for example
+those of a rerun of the final runs (previous section): questions G3 and G4 on the final
+checkpoints, without training (method.md section 19). They read the checkpoints from the
+directory given with `--checkpoints`. Without `--checkpoints`, they read them from
+`OUTPUT/checkpoints/` when `--output OUTPUT` is given, and from the three `checkpoints/`
+directories above when neither is given. Always write a rerun to a new directory with
+`--output`, so that the committed v1.0 results stay as they are. For the checkpoints of a rerun of
+the final runs (previous section):
+
+```sh
+python -u -m equipoise.experiments.inference_g3_g4 --task regression --tier full --device cpu --checkpoints ../equipoise-rerun/regression/g2/full/checkpoints --output ../equipoise-rerun/regression/g3_g4/full
+python -u -m equipoise.experiments.inference_g3_g4 --task mnist --tier full --device mps --checkpoints ../equipoise-rerun/mnist/denoising/full/checkpoints --output ../equipoise-rerun/mnist/g3_g4/full
+python -u -m equipoise.experiments.inference_g3_g4 --task text --tier full --device mps --checkpoints ../equipoise-rerun/text/lm/full/checkpoints --output ../equipoise-rerun/text/g3_g4/full
 ```
 
 Question G5 (method.md section 20) repeats G3 on out-of-distribution data and compares the
@@ -274,61 +352,756 @@ relative improvement from thinking in and out of distribution. Write it to the s
 run the G5 report on that tree with `--results`:
 
 ```sh
-python -u -m ebt.experiments.inference_g5 --task regression --tier full --device cpu --output ../equipoise-rerun/regression/g5/full
-python -u -m ebt.experiments.inference_g5 --task mnist --tier full --device mps --output ../equipoise-rerun/mnist/g5/full
-python -u -m ebt.experiments.inference_g5 --task text --tier full --device mps --output ../equipoise-rerun/text/g5/full
+python -u -m equipoise.experiments.inference_g5 --task regression --tier full --device cpu --checkpoints ../equipoise-rerun/regression/g2/full/checkpoints --output ../equipoise-rerun/regression/g5/full
+python -u -m equipoise.experiments.inference_g5 --task mnist --tier full --device mps --checkpoints ../equipoise-rerun/mnist/denoising/full/checkpoints --output ../equipoise-rerun/mnist/g5/full
+python -u -m equipoise.experiments.inference_g5 --task text --tier full --device mps --checkpoints ../equipoise-rerun/text/lm/full/checkpoints --output ../equipoise-rerun/text/g5/full
 python -m tools.g5_report --results ../equipoise-rerun
 ```
 
 On Linux use `--device cpu` for MNIST and text. `tools/g5_report.py` reads the in-distribution G3
 results from `<results>/<task>/g3_g4/full/` and the out-of-distribution results from
 `<results>/<task>/g5/full/` (MNIST: one subdirectory `noise-<level>/` per level). It checks that
-both come from the same checkpoint, and it writes `g5.json` and `table.md` into
-`<results>/<task>/g5/full/`.
+both come from the same checkpoint (equal checkpoint records: path, SHA-256 and the fingerprint
+of the training code), that neither has a row limit, and that every out-of-distribution file of
+the report carries one and the same `inference_g5` fingerprint and every in-distribution file one
+and the same G3 fingerprint, which need not be the current code's, so the v1.0 files stay
+reportable. It writes `g5.json` and `table.md` into `<results>/<task>/g5/full/`.
 
 Without `--output` these commands write into `results/`. A result is current only for the
 checkpoint it was computed on (path, fingerprint and SHA-256). After a retraining the committed G3,
 G4 and G5 results are stale: the command without `--output` stops and lists them, and with
 `--reuse-stale` it keeps them unchanged instead of recomputing them.
 
+No run replaces a file written by other code that it would otherwise write again: a final result
+file of a training experiment (`<model>-seed<seed>.json`), its `search.json`, or the
+`summary.json` of G3, G4 or G5, such as the published v1.0 files. A run that would replace one,
+with or without `--reuse-stale`, stops before any work and lists them; with the stage `all` the
+final result files are checked before the search stage runs, and G5 checks every MNIST noise
+level before it evaluates any. Only `--replace-other-code` lets the run replace them.
+
+A checkpoint written by other code than the current training experiment, such as a v1.0
+checkpoint under the current code, stops G3, G4 and G5 with its own message, which lists the
+checkpoints. With `--reuse-stale` the checkpoint is evaluated as it is: every result file that does
+not exist yet is computed from it and records `checkpoint_from_other_code: true`, and stale result
+files are kept. The v1.0 results are reproduced from the v1.0 checkpoints at the tag v1.0, not
+this way.
+
 The `fast` tier runs the same code at a small size and is used by the tests.
 
 ## Comparing a rerun with the committed files
 
-Compare each rerun table with its committed counterpart:
+Compare each rerun table with its committed counterpart. For a rerun of G3, G4 and G5 at the tag
+v1.0, in the checkout of the tag:
 
 ```sh
 for t in regression mnist text; do
   diff "results/$t/g3_g4/full/table.md" "../equipoise-rerun/$t/g3_g4/full/table.md"
   diff "results/$t/g5/full/table.md" "../equipoise-rerun/$t/g5/full/table.md"
 done
+```
+
+For a retraining of the final runs (section [Rerunning the final runs without overwriting
+v1.0](#rerunning-the-final-runs-without-overwriting-v10)), after the report tools have been run on
+the rerun directories:
+
+```sh
 diff results/regression/g2/full/table.md ../equipoise-rerun/regression/g2/full/table.md
 diff results/mnist/denoising/full/table.md ../equipoise-rerun/mnist/denoising/full/table.md
 diff results/text/lm/full/table.md ../equipoise-rerun/text/lm/full/table.md
 ```
 
+The report tools without a directory argument (for example `python -m tools.g5_report` and
+`python -m tools.g3_figure`) write into `results/` of the checkout; there `git diff` shows any
+difference from the committed files.
+
 What a rerun can reproduce ([numerics.md, Reproducibility](numerics.md#reproducibility)):
 
 - Regression ran on the CPU. A rerun with the same torch version on the same platform (macOS on
-  Apple silicon for v1.0) is expected to give identical files. On another platform or torch
-  version the numbers may differ.
+  Apple silicon for v1.0) is expected to give identical numbers; the files still differ in what
+  is not a result: the timings, the environment record, and the paths and SHA-256 of the
+  checkpoints. On another platform or torch version the numbers may differ.
 - MNIST and text ran on MPS, whose training runs are not bit-reproducible. No exact agreement with
   the committed values is claimed: the MPS tolerances of numerics.md cover gradients over short
   trajectories, not whole training runs. The confidence intervals in the tables show the spread
-  across training seeds, the spread to expect between a rerun and the committed values.
+  across training seeds. That spread is expected to bound the difference between the mean of a
+  rerun and the committed mean; this was not tested.
+
+## The v1.1 runs on text8
+
+The v1.1 protocol on text8 runs in stages (method.md section 23.7) from three modules:
+`equipoise.experiments.text8_lm` (training: `tune`, `final`, `warmup-robustness`, `c5`, `c7`,
+`w5`), `equipoise.experiments.text8_pilot` (the `pilot`) and `equipoise.experiments.text8_eval`
+(evaluation: `c2`, `c3`, `c4`, `c6`, `t25`, `step-sweep`). The checkpoints and tuned choices
+carry the code fingerprint of `text8_lm`; a change of the evaluation or the pilot code makes only
+their own records stale, and the checkpoints stay usable. No full-tier stage can run yet: every
+value design.md section 4.9 leaves open is open in the full tier's protocol data files (see
+below), and a stage that needs one stops before any work and names every such field with its
+item. The fast tier (the first 100 000 characters of `data/text8/text8`, test values only, in
+code) runs every stage on the CPU in seconds. In order (design.md section 4.9, item 28: the pilot
+comes after tuning). Every stage that reads the test split, every stage of `text8_lm` but `tune`
+and every stage of `text8_eval`, takes the pilot's pooled report with `--pilot-report` and
+refuses before any work without it, or with a report of other training code or of other values
+in a field it shares with the pilot: no model output is scored on the test split before the
+pilot (M12 read the test split's text only, with no model, for item 8's floors). `P` is the
+report the pilot wrote (by default `results/v1.1-stage1/<date>/full/pilot.json`):
+
+```sh
+python -u -m equipoise.experiments.text8_lm --stage tune --tier full --device mps --max-hours 7
+python -u -m equipoise.experiments.text8_pilot --stage pilot --tier full --device mps --max-hours 7 --sealed ../equipoise-pilot
+P=results/v1.1-stage1/<date>/full/pilot.json   # the pilot's pooled report
+python -u -m equipoise.experiments.text8_lm --stage final --tier full --device mps --max-hours 7 --pilot-report "$P"
+python -u -m equipoise.experiments.text8_lm --stage warmup-robustness --tier full --device mps --max-hours 7 --pilot-report "$P"
+python -u -m equipoise.experiments.text8_lm --stage c5 --tier full --device mps --max-hours 7 --pilot-report "$P"
+python -u -m equipoise.experiments.text8_lm --stage c7 --tier full --device mps --max-hours 7 --pilot-report "$P"
+python -u -m equipoise.experiments.text8_lm --stage w5 --tier full --device mps --max-hours 7 --pilot-report "$P"
+```
+
+### The protocol data files
+
+The full tier's values are two versioned TOML files in the package, one per configuration:
+
+- `src/equipoise/protocol/text8_training.toml`: every field of the training configuration
+  (`ProtocolConfig` in `src/equipoise/experiments/protocol_config.py`);
+- `src/equipoise/protocol/text8_evaluation.toml`: every field of the evaluation configuration
+  (`EvaluationConfig` in `src/equipoise/experiments/evaluation_config.py`);
+- `src/equipoise/protocol/text8_report.toml`: the rule configuration of the report
+  (`ReportConfig` in `src/equipoise/experiments/report_config.py`; method.md section 24.6), per
+  section of the report, each one Holm family, a table `[questions.<name>]`; its rules were fixed
+  on 29 November 2026, and the fields that depend on an open item name it.
+
+Each file holds every field of its configuration once; a missing or an unknown field stops every
+stage. A value still open is written `{ open = N }`, with N its item of design.md section 4.9. To
+fill one, replace it with the decided value, in the form the configuration's field describes: a
+number or a string as itself, a tuple as an array, the model or the thinking as a table of its
+fields, a mapping by family as a table keyed by the family's name (`autoregressive`, `ebt`), the
+C5 subsets as a table keyed by the prefix size. For example:
+
+```toml
+effective_batch = 64
+marks = [1_000_000_000_000_000, 2_000_000_000_000_000]
+micro_batches = { autoregressive = 1, ebt = 4 }
+c5_subsets = { 10000000 = [1_000_000_000_000_000] }
+model = { vocabulary = 27, dim = 256, depth = 6 }
+```
+
+(the values are illustrations, not decisions). A mark is a whole number of FLOPs: write it as an
+integer, not as `1.0e15`. The code
+fingerprint covers Python source only, so filling a value makes no record stale by itself: each
+record carries the values it depends on and the SHA-256 of the file (method.md section 23.7). A
+stage that reads another stage's records refuses one written with another value it depends on,
+naming the field; a value tuning did not use (the seeds of the later stages, the C5, C7 and W5
+values) leaves the tuned choices current. W and the marks it is decided over (the marks and the
+scoring mark) are fixed before tuning; a C5, C7 or W5 mark filled later must be one W admits, or
+its stage stops before any work, naming the mark.
+
+### The stages
+
+The evaluation stages read the cooled-down checkpoints of `final` and need it complete for the
+seeds and marks they evaluate; `c6` also needs `c2` complete for the same checkpoints:
+
+```sh
+python -u -m equipoise.experiments.text8_eval --stage c2 --tier full --device mps --max-hours 7 --pilot-report "$P"
+python -u -m equipoise.experiments.text8_eval --stage c3 --tier full --device mps --max-hours 7 --pilot-report "$P"
+python -u -m equipoise.experiments.text8_eval --stage c4 --tier full --device mps --max-hours 7 --pilot-report "$P"
+python -u -m equipoise.experiments.text8_eval --stage t25 --tier full --device mps --max-hours 7 --pilot-report "$P"
+python -u -m equipoise.experiments.text8_eval --stage step-sweep --tier full --device mps --max-hours 7 --pilot-report "$P"
+python -u -m equipoise.experiments.text8_eval --stage c6 --tier full --device mps --max-hours 7 --pilot-report "$P"
+```
+
+`c6` measures latency: run it on an idle machine, with no other process running (design.md
+section 5); every timing records its conditions (machine, device, batch size, sequence length,
+precision, the sampling temperature, library versions, free memory and the load averages).
+
+- `--max-hours H` stops a stage at a resumable point once it has run H hours; the same command
+  continues it, and a run whose record exists is skipped. Seeds default to the first seeds of the
+  stage's range (`src/equipoise/experiments/seeds_v11.py`): confirmatory 0 to 499, tuning 500 to
+  599, pilot 900 to 999; `--seeds` outside the range, or with a seed given twice, is refused.
+  `tune` and `pilot` take their seeds from their configurations and refuse `--seeds`.
+- Without `--output`, the records go to `results/text8/lm/<tier>/<stage>/` and the runs (logs,
+  resumable states, mark checkpoints) to `checkpoints/text8_lm/<tier>/<stage>/`.
+- The status lines show the optimizer step, the training FLOPs and the wall-clock time only.
+- A training stage first checks that both families have equal total parameters within 5%
+  (design.md section 4.1) and writes both counts to `parameters.json`. A run that diverges
+  leaves a `DivergedRun` record where its results would be and is not trained again.
+- A finished run is never reused unchecked: a run directory that holds a finished run of other
+  code, torch version, data or run settings stops the stage, naming the directory; move the
+  directory aside and run the same command to train it again. `--replace-other-code` does not
+  change this: a training result is replaced only by training again.
+- An evaluation stage refuses a checkpoint of other code unless `--replace-other-code`, and a
+  checkpoint whose seed is not a confirmatory one; a checkpoint missing because its `final` run
+  diverged gets an `EvaluationExcluded` record. `--max-hours` is honoured between its items.
+- A stage refuses to replace its own records written by other code or with other protocol values
+  (it lists them with the fields that differ) unless `--replace-other-code`, and refuses records
+  of an earlier stage written with other values in any case, naming each field: run that stage
+  again. `text8_pilot` and `text8_eval` refuse training and evaluation configurations of two
+  tiers.
+
+The pilot (`--stage pilot`) needs `tune` complete. Its run set is every family with every pilot seed
+of the evaluation configuration; `--models` and `--seeds` are refused. Its runs, logs and
+checkpoints go only into the working directory given with `--sealed`, which must lie outside the
+repository and outside the `--output` directory. One invocation may run any part of the set within
+`--max-hours`: the runs accumulate in the same working directory, and each invocation ends with one
+line, "pilot: k of n runs done"; only once every run is finished does it add ", d diverged" (the
+runs are ordered family by family, so an earlier count would tell which family diverges), and no
+line names a run that diverged. When every run is
+finished it writes its pooled outputs to `results/v1.1-stage1/<date>/<tier>/pilot.json` (with
+`--output DIR`, to `DIR/pilot.json`) and packs each run's log and result record into `<sealed>.tar`
+beside the working directory, whose SHA-256 is in `pilot.json`. If that finish was interrupted after
+the archive was written, the same command repacks the runs and goes on only if the archive's bytes
+are the same:
+
+- do not open the archive until the confirmatory analysis;
+- delete the working directory (`../equipoise-pilot` above) without opening it: it holds every
+  run unpacked, with its resumable state and checkpoints. The code deletes nothing.
+
+## The Stage 1 measurements of v1.1
+
+The measurements that fix items of the v1.1 list (design.md section 4.9) train or evaluate no
+model on text8 for a v1.1 outcome. Each writes into one directory given explicitly,
+`results/v1.1-stage1/<date>/` with the date of its first unit (below `D`), so that a unit
+resumed on a later day continues in it; each invocation is recorded in `D/command.json` (argv,
+the code version, the start time and the code fingerprint of the subcommand's own module, which
+covers the code it runs, and its platform: the torch version, the device type and the GPU).
+Each subcommand's live invocations carry one code fingerprint and one platform: an invocation of
+other code or of another platform is refused before any work (`common.check_unmixed`; owner,
+2026-12-03), and `tools/v11_budget/schema.py` checks it; another code starts after `discard`, in
+the same directory, another platform in a directory of its own. `metric-choice`'s record also
+carries the fingerprint of the code that wrote it, which must be that of the last live
+invocation; a record of other code is refused, never recomputed in place. Every unit fits in about 7 hours: each subcommand honours `--max-hours`
+(hours, a fraction allowed; 0 or less exits 3 at once) between settings, writes each setting
+whole, and skips the settings already recorded, so the same command continues it (exit 3 when
+stopped, 0 when complete; `energy-check` exits 4 when it is complete with the verdict "failed",
+its record kept, `tools/v11_budget/__main__.py`). The logs a subcommand writes beside its records (`timing.log`,
+`measure-stderr.log`) are local diagnostics, never published records: `*.log` is gitignored, and
+they can hold the paths of the machine they ran on.
+
+The computations, M5, M11 and M12 (`metric-choice`), whose results do not depend on the
+machine, are in `results/v1.1-stage1/2026-11-29/`, the one Stage 1 directory of the repository
+(owner, 2026-11-30). The timing measurements, M1, M6, M7, M8 and M10, with M1b, which reads M1's
+records, were made on the Apple M5 machine under the unit rule below ("The timing units") into
+`results/v1.1-stage1/2026-11-30/` until 3 December 2026. That directory was archived out of the
+repository, whole, on 2026-12-03 (owner, 2026-12-03): v1.1 runs on RunPod's RTX 4090s, and its
+Stage 1 timings are measured on the pod, into a Stage 1 directory of their own ([Running v1.1
+on an NVIDIA GPU (RunPod)](#running-v11-on-an-nvidia-gpu-runpod)), with `--device cuda`. `D` in
+the table is the directory of each measurement's kind. The units as they ran on the Mac, in
+this order, from the repository root:
+
+| Unit | Measurement | Command | Machine time |
+|---|---|---|---|
+| 1 | M1: step time, peak memory and FLOPs per step, one process per setting (80 settings: 64 at context 256, 16 at 128 for 256 × 6), the evaluation timed once per family, size and micro-batch, each with v1.0's MPS limits (`--high-watermark-ratio 1.0`, `--low-watermark-ratio 0.8`, so that memory exhaustion raises instead of swapping); an out of memory is recorded in `oom.jsonl` as a result; each invocation starts with a heat soak of 10 to 30 minutes and each setting reaches its own steady state first (method.md section 26.10) | `python -u -m tools.v11_budget measure D --device mps --max-hours 7 --settle-load 1.5` | 30 to 70 min per run (about 11 min before 2 December 2026, before the heat soak and the steady states) |
+| 1, then their own units | M6 and M7: latency repeatability (ten timings of 200 calls, each after its setting's steady state, at 240 settings) and the generation cost per character at the sample lengths 64 and 256 (`--lengths`), untrained models of 256 × 6 and 384 × 6, measured in a child process started with M1's MPS limits; in a timing unit that measures M1 they get the time M1 and its repeat leave within the unit's hours, and the same command continues them in one or more timing units of their own | `python -u -m tools.v11_budget latency D --device mps --max-hours 7 --settle-load 1.5` | 5 to 11 h in all |
+| after 1 | M1b: the cost of every feasible choice in hours and in units (the option grids are arguments; see `--help`) | `python -m tools.v11_budget project D` | minutes |
+| 2 | M5: the analytic FLOPs against FlopCounterMode at the M1 sizes, on the CPU in float64 | `python -u -m tools.v11_budget flops D --max-hours 7` | under 1 h |
+| 2 | M8: the span index on 90 000 000 random characters | `python -u -m tools.v11_budget span-index D` | under 1 h |
+| 2 | M10: the W1 suite on the CPU and on MPS, its wall time | `(time pytest -m "w1 and not mps" --durations=10; time pytest -m "w1 and mps" --durations=10) > D/w1.txt 2>&1` | under 1 h |
+| 2 | M11: the representativeness of the C5 prefixes (sizes as arguments, item 5) | `python -u -m tools.v11_budget prefixes D --sizes 1000000 10000000 --max-hours 7` | under 1 h |
+| 2 | M12: the evidence for item 8's metric parameters (the n-gram order, NCD, the judge's order; a computation, not a timing) | `python -u -m tools.v11_budget metric-choice D --max-hours 7` | about 1 h |
+| any | M9: energy measurement without elevated rights, checked by hand (done 2026-12-02: `powermetrics` needs the superuser; zeus-apple-silicon's chip counters and the power telemetry of `ioreg -rw0 -c AppleSmartBattery` do not; method.md section 26.11) | — | minutes |
+| first in a timing unit that measures M1, on the platform the timings are made on | The energy check of item 23: idle 5 min, load 10 min (the heat soak's workload), idle 5 min, the chip's energy against the system's, four checks reported (method.md section 26.11) | `python -u -m tools.v11_budget energy-check D --device mps --settle-load 1.5` | 20 to 35 min |
+
+### The timing units
+
+**The first unit's timings are discarded (owner, 2026-11-30).** The first unit (29 November
+2026) ran on a machine a week without reboot. A repeat of M1 after a reboot, on 30 November, was
+faster at all 26 settings it reached before it failed: the ratio of its forward-backward medians
+to the first unit's was 0.81 at the median and from 0.63 to 0.98 (0.63 at 128 × 4, micro-batch
+64, the EBT at k = 4; 0.64 to 0.69 for the EBT at 256 × 6, micro-batch 8), at a higher load
+average (5 to 45 against 1.3 to 3.4). The first unit's M1, M6 and M7 timings are therefore not
+used: their records (`hardware.jsonl`, `oom.jsonl`, `memory.json`, `latency.jsonl`,
+`generation.jsonl`, `timing.log`, `measure-stderr.log`) were moved out of the repository, and
+the `measure` and `latency` invocations in `results/v1.1-stage1/2026-11-29/command.json` are
+marked discarded, with the reason, by `python -m tools.v11_budget discard` (which refuses while
+any of their records is still in the directory; the schema check then refuses any record of a
+discarded subcommand there). M5 (`flops.jsonl`, `flops.md`) and M12 (`metric_choice.json`,
+`metric_choice.md`) do not time anything and stay there. The timings started again in
+`results/v1.1-stage1/2026-11-30/`, archived on 2026-12-03 (below).
+
+**M5 measured again (2026-12-01).** M5's first records there showed the D.5 convention without
+k (20N per observed token per call, where item 4 fixes 20N × k), so D.5 was equal for k = 1 to 4
+and D.5 over this project's count read 0.45 to 0.80. The tool was corrected
+(`tools/v11_budget/flops.py`, tested), the two records were moved out of the repository, the
+`flops` invocation in `command.json` is marked discarded by `discard` (which now takes `flops`
+too), and `python -m tools.v11_budget flops results/v1.1-stage1/2026-11-29 --max-hours 7` was run
+again (a first rerun, made before a docstring in the code it runs was corrected the same day, is
+discarded likewise; no number changed): the analytic count equals the measured one in all 48 rows, and D.5 over this project's
+count is 1.379 to 2.113 for the training calls, k = 2 to 4 (0.931 to 1.069 for the second-order
+rows at k = 1), as method.md section 22.4 states. A discard records the name of the
+folder the records went to, outside the repository, never a path.
+
+**The repeat failed at start.** Its measured child at "256x6 S256 B32 ebt k3" died before its
+first line ("Fatal Python error: init_sys_streams: can't initialize sys standard streams",
+`OSError: [Errno 9] Bad file descriptor`), about 3 minutes after the unit was started in the
+background from a terminal that was then closed: macOS `nohup` does not redirect the standard
+input, so the measured children inherited the terminal's, invalid once the terminal was gone.
+Every measured child now reads /dev/null (`tools/measurement.py`, and the child of `latency`),
+and the unit's command reads /dev/null too.
+
+**The M1 of the unit of 30 November is not used (owner, 2026-12-01).** The unit of 30 November
+ran M1 twice, into `results/v1.1-stage1/2026-11-30/` (run A) and into a directory outside the
+repository (run B). Both runs completed: 62 settings measured, the same 18 out of memory. The
+ratio B / A of their forward-backward medians was 0.958 at the median and from 0.866 to 1.080,
+and 4 settings lay outside 10%: 256 × 6, context 128, micro-batch 16, the EBT at k = 3 (0.866)
+and k = 2 (0.871); 256 × 6, context 128, micro-batch 32, the EBT at k = 4 (0.871); 512 × 8,
+context 256, micro-batch 16, the autoregressive model (0.909). Run A ran at a 1-minute load
+average of 1.1 to 2.8, run B at 0.5 to 1.3, and the deviations lie where run A's load was about
+2.5. By the unit rule below, that M1 is not used. The cause: the settle threshold of 3.0 came
+from an "idle" load measured while the machine was in use; the idle load after a reboot is 0.5
+to 1.3. The threshold is now 1.5 (the unit rule below). Run A's records (`hardware.jsonl`,
+`oom.jsonl`, `memory.json`, `timing.log`, `measure-stderr.log`) were moved out of the
+repository, and the `measure` invocations in its `command.json` are marked discarded, with the
+reason, by `python -m tools.v11_budget discard`.
+
+**Its M6 and M7 are not used either (owner, 2026-12-01).** No measurement is kept that was made
+by code it was decided to change. The unit's M6 and M7 records (`latency.jsonl`,
+`generation.jsonl`) were measured by the code of 30 November, and two parts of that code were
+changed on 1 December: the autoregressive model's best-of-N knob now chooses by the mean of its
+own scores over the scored positions, the rule of C3 (design.md section 4.9, item 13), and the
+settle threshold's default is 1.5. Their records were moved out of the repository too, and the
+`latency` invocation in `command.json` is marked discarded with that reason. The directory
+stays the timing directory `D`, holding only `command.json`. The next timing unit starts M1, M6
+and M7 there from scratch: M1 twice, into `D` (every setting is measured and `memory.json` is
+written anew) and into a new repeat directory outside the repository, then M6 and M7 into `D`.
+The schema check accepts these new invocations after the discarded ones.
+
+**The M1, M6 and M7 of the unit of 2 December are not used; timings in a stated thermal steady
+state (owner, 2026-12-02).** The unit of 2 December 2026 ran M1 into `D` (run A, from 02:13) and
+into a new repeat directory outside the repository (run B, 02:24 to 02:35), then M6 and M7 into
+`D`. Both M1 runs measured the same 62 settings; the ratio B / A of their forward-backward medians
+was 1.004 at the median and from 0.939 to 1.104, and one setting lay outside 10%: 512 × 8,
+context 256, micro-batch 32, the autoregressive model (1.104). The macOS unified log
+(thermalmonitord) recorded the machine's thermal pressure level rising to heavy (2) about 7
+minutes after run A began and staying there through run B, which measured its heavy settings 7%
+slower; method.md section 26.10 gives the evidence. The timings depend on the thermal state, so
+the procedure changed: every timed setting records the thermal pressure level at its start and
+end and reaches its own steady state before its timed calls, and each `measure` invocation starts
+with a heat soak (method.md section 26.10). M1 is not accepted by its rule: run A's records
+(`hardware.jsonl`, `oom.jsonl`, `memory.json`, `measure-stderr.log`, `timing.log`) were moved out
+of the repository, and the `measure` invocations in `command.json` are marked discarded with the
+reason. M6 and M7 (`latency.jsonl`, `generation.jsonl`) were measured by the procedure changed the
+same day, so they were moved out and their `latency` invocations marked discarded too. `D` again
+holds only `command.json`; the unit of 3 December then measured M1 twice from scratch, into `D`
+and a new repeat directory outside the repository, then M6 and M7 from scratch in `D` (below,
+"The state on 3 December 2026").
+
+**The unit rule (owner, 2026-11-30; threshold 2026-12-01; thermal steady state 2026-12-02).**
+Every timing unit:
+
+- starts after a reboot of the machine, with nothing else running;
+- waits for a settled machine: before the first setting of an invocation, `measure` and
+  `latency` wait until the 1-minute load average is at or below `--settle-load`, reading it every
+  30 s, for at most `--settle-minutes` (default 15); when the time runs out they start anyway.
+  The time waited, the threshold, the load at the start and whether it settled are recorded in
+  the invocation in `D/command.json` (`settle`). No other subcommand waits. The threshold is 1.5
+  (owner, 2026-12-01), the default of `--settle-load`, and given explicitly as well on every
+  `measure` and `latency` of the commands below. 1.5 lies above the
+  measured idle load of this machine after a reboot (0.5 to 1.3) and below the loads at which
+  the two M1 runs of 30 November disagreed (about 2.5); the earlier 3.0 came from an "idle" load
+  of 2.2 to 2.5 measured while the machine was in use. A threshold the idle machine never
+  reaches would only add the whole wait to every invocation.
+  The wait is not what makes a timing trustworthy: the guard is the repeatability check below,
+  two runs of M1 whose medians agree within 10% at every setting. This follows pyperf's practice
+  ([pyperf, "Tune the system for benchmarks"](https://pyperf.readthedocs.io/en/latest/system.html)
+  and ["How to get reproducible benchmark results"](https://pyperf.readthedocs.io/en/latest/run_benchmark.html)):
+  run on an idle system, then check the stability of repeated runs rather than trust the system's
+  state, its `check` command warning when the standard deviation exceeds 10% of the mean
+  ([pyperf, "Commands"](https://pyperf.readthedocs.io/en/latest/cli.html)). pyperf sets no
+  load-average threshold; 1.5 is this project's convention, from the measurement above;
+- measures in a stated thermal steady state (owner, 2026-12-02; method.md section 26.10): every
+  timed setting of `measure` and `latency` records the thermal pressure level (0 nominal to 4
+  sleeping) at its start and end in its conditions, and runs its own workload until the
+  coefficient of variation of its last 10 iterations is below 0.02, for at most 30, before its
+  timed calls ([Georges et al. 2007](https://doi.org/10.1145/1297027.1297033), section 4.2, with
+  k = 10 and 0.02 from their section 6.2.2; the cap of 30 is this project's, after the 30
+  iterations per invocation of their section 6.1); a
+  setting that does not reach it is measured all the same and recorded as not steady. Each
+  `measure` invocation, after the wait for the load, runs a heat soak: the largest setting of the
+  grid that fits in memory trains for at least 10 minutes and then until the medians of two
+  consecutive 1-minute windows differ by less than 1%, for at most 30 minutes, recorded with its
+  per-minute curve in `D/command.json` (`heat_soak`). The 10 minutes, the 1% and the 30 minutes
+  are this project's conventions, anchored to the 7 minutes the thermal pressure level took to
+  reach heavy under M1's load on 2 December. `latency` has no heat soak: generation did not heat
+  the machine;
+- reads its standard input from /dev/null, runs under `nohup` and is disowned, so that closing
+  the terminal is safe: the unit goes on (under `nohup` the tools keep SIGHUP ignored);
+- a timing unit that measures M1 runs it twice in a row, the second run into a directory outside
+  the repository (`R` below), then M6 and M7 on the time left within the unit's hours (`H`
+  below). M1 counts as
+  repeatable when the two runs' forward-backward medians agree within 10% (a ratio from 1 / 1.1
+  to 1.1) at every setting, or both ran out of memory there; otherwise the unit's M1 is not used
+  and the cause is investigated. `python -m tools.v11_budget compare-m1 A B` prints, per setting,
+  the ratio B / A of the two runs' medians and the load average of each, and whether every ratio
+  lies within 10%, with each run's thermal levels and steady-state flags; it writes nothing.
+
+**The state on 3 December 2026, and the archive of the Mac's timings (owner, 2026-12-03).**
+The unit of 3 December measured M1 twice, into `D` (`results/v1.1-stage1/2026-11-30/`) and into
+a repeat directory outside the repository, each after its heat soak, and `compare-m1` found them
+repeatable: 62 settings measured in both, the same 18 out of memory in both, the ratio of their
+forward-backward medians 1.000 at the median and from 0.983 to 1.037, every setting within 10%,
+the steady state reached in every setting of both runs, and the heat soak's plateau at minute
+10. The unit's energy check was discarded: its phase power was 1000 times too large (mJ per
+second taken as W, corrected on 3 December 2026). M6 and M7 stood at 109 of 240 timing settings
+and 6 of 16 generation settings. v1.1 then moved to RunPod's RTX 4090s ([Running v1.1 on an
+NVIDIA GPU (RunPod)](#running-v11-on-an-nvidia-gpu-runpod)), and the directory
+`results/v1.1-stage1/2026-11-30/` was archived out of the repository, whole, on 2026-12-03: no
+timing of the Mac is a result of v1.1, the M1 accepted above among them. Stage 1's timings, M1,
+M6, M7 and the energy check, are measured on the pod; M5 and M12, in
+`results/v1.1-stage1/2026-11-29/`, are computations that do not depend on the machine and stay.
+
+The units ran from the repository root, with the virtual environment active, after a reboot,
+under `nohup caffeinate -i` with /dev/null as the standard input; each was preceded by a dry run
+of the same command with `--dry-run` on each subcommand into a scratch directory outside the
+repository (owner, 2026-11-30), to test the whole launch path, as the ML Test Score asks that
+the full pipeline be integration-tested
+([Breck et al. 2017](https://research.google/pubs/the-ml-test-score-a-rubric-for-ml-production-readiness-and-technical-debt-reduction/),
+test Infra 3) and as PyTorch Lightning's
+[`fast_dev_run`](https://lightning.ai/docs/pytorch/stable/common/trainer.html#fast-dev-run) does
+for training. A dry run changes nothing but the grid: `measure` measures the first size and
+micro-batch with the autoregressive model and the EBT at the first k (2 settings), after one
+1-minute window of the heat soak (recorded as dry), `latency` its first timing setting only,
+`energy-check` 30 s per phase on the dry grid's workload; it refuses an output directory under
+`results/`.
+
+Stop a unit with `pkill -TERM -f 'tools.v11_budget (measure|latency) '`: SIGTERM ends each tool
+as Ctrl-C does, its measuring process killed first, and the same command resumes it. Before a
+rerun, check that no measurement is still running: `pgrep -fl tools.v11_budget` must print
+nothing. A measuring process whose tool is gone ends itself (`tools/measurement.py`). A resume
+with other watermark ratios than `D/memory.json` records is refused.
+
+Then items 2, 5, 6 and 7 are fixed, with the texts of items 1 and 29 to 31; then `tune`; then
+the pilot (M2 with M3 and M4, the commands of "The v1.1 runs on text8"), 2 to 3 units, and
+`python -m tools.pilot results/v1.1-stage1/<date>/full`, which writes `pilot.md` from
+`pilot.json` and never opens the archive. About 5 to 7 units of machine work in all. M1 runs each setting in
+its own process (`tools/v11_budget/step.py`), so the memory a setting reports is its own; its
+records are `hardware.jsonl`, `oom.jsonl` and `memory.json`.
+
+### The v1.1 report
+
+After the stages, from the records of every stage and the pilot's pooled outputs:
+
+```sh
+python -m tools.text8_report --tier full --pilot results/v1.1-stage1/<date>/full/pilot.json
+python -m tools.c2_figure --tier full
+```
+
+The report writes `results/text8/lm/<tier>/report/` (`report.json`, `report.md`, and the C2
+figures in `figures/`, which `c2_figure` also draws alone). After its sections it gives, from the records
+alone, what the ML Reproducibility Checklist asks of hyperparameters and of the runtime
+([Pineau et al. 2021](https://jmlr.org/papers/v22/20-303.html)): per family the trial space of
+`tune` (each axis and its values), every trial's score, the edge-rule trials and the chosen
+values; and the machine, OS, device, Python, torch and NumPy versions the training runs' records
+name, with the wall-clock time per run of each training stage, mean and total. Each record of a
+training run carries them in its `runtime` field (owner, 2026-11-30). It refuses records of more than one
+code fingerprint per experiment or of two values of a protocol field, naming the files, and a
+`pilot.json` inside the pilot's sealed working directory. What its statistics are read against
+is the rule configuration `src/equipoise/protocol/text8_report.toml`, filled like the other
+protocol data files: while a question's verdict table is open, its section prints the statistics
+and no verdict.
+
+## Running v1.1 on an NVIDIA GPU (RunPod)
+
+v1.1's training at the size of item 2 is planned on rented NVIDIA GeForce RTX 4090s on RunPod's
+Community Cloud, decided after a benchmark there of about 1.5 to 3 hours of a pod, setup and
+tests included (owner, 2026-12-03; method.md section 26.12). v1.1 then runs wholly on that GPU
+model, and every timing and energy measurement of v1.1 is made again on it: results are not
+guaranteed reproducible across platforms, so none is compared across them. Runs may move from
+one RTX 4090 host to another (owner, 2026-12-03): the identity a record must share to be reused
+or resumed is the GPU model, its SM count and architecture, the CUDA and cuDNN versions torch
+runs, the torch version and the CUDA settings, since cuBLAS's results are bit-wise the same "on
+GPUs with the same architecture and the same number of SMs" (NVIDIA cuBLAS 13.2.2, section 2.1.4);
+the GPU's UUID and the driver are recorded, never compared (method.md section 26.12). v1.0 stays
+on the CPU and MPS. The v1.1 code goes to the pod on the branch `v1.1-dev` (owner, 2026-12-03),
+which must exist on GitHub before a pod is rented; every record carries the code fingerprint of
+the code that wrote it, which is its provenance, and the commit is logged beside the results
+(`git-head.txt`). Nothing below has been run yet; the times are estimates.
+
+**The pod.** One RTX 4090 (24 GB), on-demand, on Community Cloud (owner, 2026-12-03: a pod that
+is lost costs a rerun from the last resumable point, the results being copied off after every
+series). Deploy it from RunPod's PyTorch template on
+Ubuntu 24.04 with CUDA 13 (the image's own PyTorch is not used: the project installs its pinned
+torch into a virtual environment), filtered by CUDA version 13.2 or later, with a volume disk
+of 40 GB mounted at `/workspace`, its default. 40 GB holds, with room to spare, the virtual
+environment (torch's CUDA wheel and the CUDA libraries it pins, about 3 to 4 GB of wheels, torch
+539 MB and cuDNN 519 MB the largest on PyPI, several times that installed), the repository, the
+data (text8, about 130 MB with its zip) and the results; it can only grow later: "volume disk
+size can only be increased, not decreased" (<https://docs.runpod.io/pods/storage/types>).
+Everything of the project is written under `/workspace`; pip runs with `--no-cache-dir`, so
+that its cache does not fill the container disk.
+
+- What survives, from RunPod's storage types
+  (<https://docs.runpod.io/pods/storage/types>): the container disk is "Lost on stop/restart";
+  the volume disk's data in `/workspace` "survives Pod stops and restarts, but is deleted when
+  the Pod is terminated". A pod that is terminated, or a host that fails, takes `/workspace`
+  with it, so the results are copied off the pod (below) after every long series and before the
+  pod is terminated.
+- Price: the RTX 4090 is listed at $0.34 per hour on Community Cloud, on-demand
+  (<https://www.runpod.io/gpu-models/rtx-4090>, "Community Cloud $/hr" 0.34, "On-demand, per
+  GPU hour", the page "Updated August 27, 2026"; read again on 2026-12-03); "Pods are billed by
+  the second for compute and storage" (<https://docs.runpod.io/pods/pricing>). The volume disk
+  costs "$0.10/GB/month" while the pod runs and $0.20 per GB per month while it is stopped (same
+  page): 40 GB cost $4.00 per month, about $0.006 per hour, while the pod exists; the container
+  disk costs $0.10 per GB per month while the pod runs and nothing while it is stopped.
+- Credit: "You must have at least one hour's worth of credits for your selected configuration to
+  deploy an on-demand instance", and "Pods are automatically stopped when your account balance
+  reaches $0" (<https://docs.runpod.io/pods/pricing>): keep credit for the whole benchmark and
+  more.
+- Do not edit a running pod: "Editing a running Pod resets it completely, erasing all data not
+  stored in /workspace or a network volume" (<https://docs.runpod.io/pods/manage-pods>), and
+  "Updating environment variables restarts your Pod"
+  (<https://docs.runpod.io/pods/templates/environment-variables>).
+- Do not stop the pod between the series of one benchmark: a stopped pod "may be allocated zero
+  GPUs if capacity has changed" when it starts again (manage-pods). Every record carries the
+  GPU's UUID and the driver (method.md section 26.12), so a move to another host shows in the
+  records.
+
+**The driver.** Before installing anything, read the GPU and its driver:
+
+```sh
+nvidia-smi --query-gpu=name,driver_version --format=csv
+```
+
+The pinned torch is built with CUDA 13.2 Update 2 (below), whose driver is "CUDA 13.2 Update 2
+>=595.71.05" on Linux x86_64 (NVIDIA, CUDA Toolkit 13.2 Update 2 release notes, Table 3, "CUDA
+Toolkit and Corresponding Driver Versions",
+<https://docs.nvidia.com/cuda/archive/13.2.2/cuda-toolkit-release-notes/index.html>). Minor
+version compatibility lets a 13.x application run on a driver ">= 580" (Table 2 of the same
+notes), but "with limited feature set": an application may meet "cudaErrorCallRequiresNewerDriver",
+and "Applications that compile device code to PTX will not work on older drivers"
+(<https://docs.nvidia.com/deploy/cuda-compatibility/minor-version-compatibility.html>). The PyPI
+wheel carries its own CUDA runtime and libraries (`cuda-toolkit==13.2.2` among its dependencies),
+so it is such an application, and the benchmark does not rely on minor version compatibility: the
+driver must be 595.71.05 or later. On an older driver, terminate the pod and deploy another.
+
+**The environment**, with exact versions (`requirements.txt` and `requirements-cuda.txt`; Python
+3.12, as on the Mac). torch 2.15.0 comes from PyPI, with no other index: its Linux x86_64 wheel
+is the CUDA 13.2 build (it requires `cuda-toolkit[...]==13.2.2` on Linux,
+<https://pypi.org/pypi/torch/2.15.0/json>, and reports `2.15.0+cu132`). Check first that Python
+3.12 can make a virtual environment, by making one outside the volume, a probe that is not used
+afterwards:
+
+```sh
+python3.12 -m venv /tmp/venv-probe
+```
+
+`python3.12 -m venv --help` is no such check: it succeeds where the module is present but cannot
+make an environment. If the probe fails (Ubuntu ships `ensurepip`, which `venv` needs, apart, in
+`python3.12-venv`), install it: `apt-get update && apt-get install -y python3.12-venv`, and run
+the probe again. This block clones the branch, creates the virtual environment and records the
+pod in a directory of its own inside the benchmark's (`pod-<RUNPOD_POD_ID>`), so that every
+provenance file travels with the results and a later pod adds its own beside it. It runs
+in a subshell that starts with `set -e`: any command that fails, the creation of the virtual
+environment or its activation among them, stops the block before `pip` could install into the
+system's Python, and the terminal stays open (a `set -e` in the terminal's own shell would close
+it on the first failure). Every later block starts by entering the environment:
+
+```sh
+(
+set -e
+V11_BRANCH=v1.1-dev
+B=/workspace/benchmark-cuda
+cd /workspace
+git clone --branch "$V11_BRANCH" https://github.com/DeOcxan/equipoise-lm.git
+cd /workspace/equipoise-lm
+python3.12 -m venv .venv
+. .venv/bin/activate
+pip install --no-cache-dir -r requirements.txt -r requirements-cuda.txt
+pip install --no-cache-dir --no-deps -e .
+P="$B/pod-${RUNPOD_POD_ID:?}"                    # this pod's own record
+mkdir -p "$P"
+git rev-parse HEAD > "$P/git-head.txt"           # the commit
+pip freeze > "$P/pip-freeze.txt"                 # every installed version
+env | grep '^RUNPOD_' | grep -v '^RUNPOD_API_KEY=' > "$P/runpod-env.txt"   # the pod, without its key
+nproc > "$P/nproc.txt"
+free -g > "$P/free.txt"
+nvidia-smi > "$P/nvidia-smi.txt"
+nvidia-smi -q > "$P/nvidia-smi-q.txt"
+python -c "import torch; print(torch.__version__, torch.version.cuda, torch.cuda.is_available(), torch.cuda.get_device_name(0))"
+)
+```
+
+The last line must print `2.15.0+cu132 13.2 True NVIDIA GeForce RTX 4090`. RunPod also sets
+RUNPOD_API_KEY, a "Pod-scoped API key"
+(<https://docs.runpod.io/pods/templates/environment-variables>), which is why it is left out of
+`runpod-env.txt`.
+
+**The data.** text8 only, with its checksums checked by the package (method.md section 21.1;
+zip 31 344 016 bytes). The v1.0 data (MNIST, Tiny Shakespeare) are not downloaded: the tests that
+need them skip, each listed with its reason by `pytest -rs`.
+
+```sh
+cd /workspace/equipoise-lm && source .venv/bin/activate
+python -m tools.download_text8
+```
+
+**Then, in this order, each only if the one before passed.** On CUDA the wait before the first
+setting of a timing subcommand waits for the GPU's utilization (NVML's) to be at most 5%, for at
+most `--settle-minutes` (15). The compute processes on the GPU are recorded, not waited on: NVML
+documents nothing about PID namespaces, and in a container the list is not reliable. The host's
+load average, which in a container is that of the shared host, is recorded, not waited on
+(method.md section 26.12).
+
+1. The CPU suite, the CUDA and MPS tests deselected (about 5 to 10 minutes):
+
+   ```sh
+   cd /workspace/equipoise-lm && source .venv/bin/activate
+   ruff check . && ruff format --check .
+   pytest -rs -m "not mps and not cuda"
+   ```
+
+2. The CUDA suite (`tests/test_cuda.py` and the CUDA variants of the W1, key-value cache, engine
+   and gradient checks; a few minutes). It checks that every device setting of method.md section
+   26.12 is applied and recorded, that deterministic mode raises on a nondeterministic operation,
+   that no product runs in TF32, that NVML and the GPU's energy counter can be read, and that a
+   short training run repeats bitwise. A test that fails here stops the benchmark: an operation
+   of a run without a deterministic implementation on CUDA is an error by design.
+
+   ```sh
+   cd /workspace/equipoise-lm && source .venv/bin/activate
+   pytest -rs -m cuda
+   ```
+
+3. The dry run of the benchmark's launch path, into a scratch directory outside `results/`
+   (about 20 to 25 minutes: each of its three invocations waits for an idle GPU before its first
+   setting): the energy check, M1 and M6 on their tiny grids, then a look at the log and the
+   records.
+
+   ```sh
+   cd /workspace/equipoise-lm && source .venv/bin/activate
+   S=/workspace/dry-run-cuda
+   L=/workspace/dry-run-cuda.log
+   nohup sh -c '
+     python -u -m tools.v11_budget energy-check "$1" --device cuda --dry-run; echo "exit $?"
+     python -u -m tools.v11_budget measure "$1" --device cuda --dry-run; echo "exit $?"
+     python -u -m tools.v11_budget latency "$1" --device cuda --dry-run; echo "exit $?"
+   ' sh "$S" < /dev/null >> "$L" 2>&1 &
+   ```
+
+   `$L` must end with three lines `exit 0`; `$S/hardware.jsonl` must hold two records whose
+   `conditions.device_settings.configured` is true and whose `conditions.gpu_thermal` holds
+   temperatures; `$S/energy_check.json` must hold `"verdict": "passed"` and the GPU's energy per
+   interval (or null with the reason where the driver lacks the counter). A line `exit 4` after
+   the energy check means that its verdict is "failed" (its record kept, each check's line
+   above it in `$L` saying which): the benchmark does not go on.
+
+4. The benchmark: M1's grid restricted to the sizes 384 × 6 and 512 × 8 at context 256, both
+   families, every micro-batch (8, 16, 32, 64) and k = 2, 3 and 4, 32 settings without the
+   context-128 comparison, after the heat soak, into the benchmark's directory, outside
+   `results/`; then a pricing run of M6 and M7 at 384 × 6 into the same directory, which holds
+   no M6 repeatability records: one timing per setting, every M7 length and batch size, recorded
+   as pricing (its invocation in `command.json` carries `--pricing`, and a directory never mixes
+   pricing and repeatability invocations):
+
+   ```sh
+   cd /workspace/equipoise-lm && source .venv/bin/activate
+   B=/workspace/benchmark-cuda
+   L=/workspace/benchmark-cuda/benchmark.log
+   nohup sh -c '
+     python -u -m tools.v11_budget measure "$1" --device cuda --sizes 384x6 512x8 --comparison-sizes --max-hours 2
+     code=$?; echo "exit $code"
+     [ "$code" -eq 0 ] || exit "$code"
+     python -u -m tools.v11_budget latency "$1" --device cuda --sizes 384x6 --pricing --max-hours 2; echo "exit $?"
+   ' sh "$B" < /dev/null >> "$L" 2>&1 &
+   ```
+
+   `latency` runs only after `measure` exits 0. A line `exit 3` means that the subcommand reached
+   `--max-hours` and stopped at a resumable point ("stopped at a resumable point; run the same
+   command to continue"): run the same block again. It continues `measure`, which skips the
+   settings already recorded (and, once all are recorded, exits 0 at once, without a wait or a
+   heat soak), then `latency`, which does the same. Any other exit stops the block: read `$L`.
+   When `$L` ends with two lines `exit 0` in a row, M1b on the pod's price per hour, as RunPod
+   shows it on the day (`--dollars-per-hour`; $0.34 on Community Cloud, above):
+
+   ```sh
+   cd /workspace/equipoise-lm && source .venv/bin/activate
+   B=/workspace/benchmark-cuda
+   python -m tools.v11_budget project "$B" --sizes 384x6 512x8 --dollars-per-hour 0.34
+   ```
+
+   `$B/projection.md` gives, for each size, micro-batch and option of items 5 to 7, each family's
+   step time and achieved TFLOP/s, and every stage and the whole schedule in hours and dollars,
+   with no units of 7 hours: a pod runs around the clock. It prices C2, C3 and C6 from the
+   pricing records at 384 × 6 and says plainly where the evaluation is not priced: 512 × 8 has no
+   M6 or M7 records. The owner chooses item 2 on it.
+
+The logs (`*.log`) are local diagnostics, never published records: they are gitignored, and they
+can hold the paths of the machine they ran on. The records are the JSON and JSON-lines files.
+
+**Copying the results off.** Everything of the benchmark is in `$B`: its records, its log and
+each pod's record (`pod-<id>/`: `git-head.txt`, `pip-freeze.txt`, `runpod-env.txt`,
+`nproc.txt`, `free.txt` and the two `nvidia-smi` files). After every series (each run of the
+benchmark's block, whatever its exit) and before the pod is terminated, pack the folder whole
+and send it with `runpodctl`, preinstalled on every pod, which prints a one-time code
+(<https://docs.runpod.io/pods/storage/transfer-files>):
+
+```sh
+cd /workspace
+tar czf benchmark-cuda.tar.gz benchmark-cuda
+runpodctl send benchmark-cuda.tar.gz
+```
+
+On the receiving machine, `runpodctl receive CODE` with the code it printed; check that the
+archive unpacks (`tar tzf benchmark-cuda.tar.gz`) before going on. The last copy is the point a
+lost pod restarts from.
+
+**A lost or failed host.** When the pod is lost (terminated, its host failed, or stopped and
+left without a GPU), deploy a new pod as above and run, on it, the driver check, the setup
+block, the data and the CPU and CUDA suites (steps 1 and 2): the CUDA suite repeats a short
+training run of each family bitwise, which shows that the new host repeats the computation.
+Then send the last copy to the new pod (`runpodctl send benchmark-cuda.tar.gz` on the machine
+that holds it, `runpodctl receive CODE` in `/workspace` on the pod), unpack it there and run the
+same benchmark block again:
+
+```sh
+cd /workspace
+tar xzf benchmark-cuda.tar.gz
+```
+
+The block continues each subcommand from its records: the Stage 1 tools accept the directory's
+invocations of the same GPU model on another host and refuse any of another platform (method.md
+section 26.12). The settings measured after the last copy are measured again.
+
+**Ending.** When the copy of the finished benchmark is checked, terminate the pod: its volume
+disk, and with it `/workspace`, is deleted with it.
+
+**Expected time and cost (an estimate, not measured).** Setup and the data about 15 to 20
+minutes; the CPU suite 5 to 10; the CUDA suite a few minutes; the dry run 20 to 25; the
+benchmark's heat soak 10 to 30 minutes and its 32 settings, each in its own process (start-up,
+its steady state of 10 to 30 steps, 5 timed steps and the evaluation), about 20 to 45 minutes;
+the pricing run at 384 × 6, one timing of each of its 12 M6 settings and each of its 8 M7
+settings, about 20 to 45 minutes: about 1.5 to 3 hours of the pod in all. At $0.34 per hour
+(Community Cloud, on-demand), that is about $0.51 to $1.02, plus the volume disk, 40 GB at $0.10
+per GB per month while the pod runs: about $0.01 to $0.02. The worst case, from the
+`--max-hours` caps: one run of the benchmark's block takes at most about 4 hours (2 for `measure`
+and 2 for `latency`, the wait for an idle GPU and the heat soak included; a setting started before
+a cap may end a little after it); with the steps before it at their longest (setup 20 minutes,
+the suites about 15, the dry run up to about 1 hour if each of its three waits for an idle GPU
+reaches its 15 minutes), about 5.5 hours of the pod, about $1.87 at $0.34 per hour, and $0.03 of
+volume disk. Each further run of the block after an `exit 3` adds at most 4 hours, about $1.36;
+a lost host adds the new pod's setup and suites, about 30 to 45 minutes, about $0.17 to $0.26,
+and the settings measured again.
+
+**After the benchmark.** The Mac's Stage 1 timing records were archived on 2026-12-03, out of the
+repository (owner, 2026-12-03): the timings of v1.1 (M1, M6, M7 and the energy check) are made on
+the pod, into a Stage 1 directory of their own: the schema check refuses a directory whose
+timings come from two platforms, the Stage 1 tools refuse to add an invocation of other code or
+another platform to a directory, `measure` refuses to resume a directory of the other platform,
+and M1b refuses M1 records of two platforms.
 
 ## Where every output is written
 
 | Output | Directory | Written by |
 |---|---|---|
-| G2 regression: per-seed results, `search.json`, `search/`, `table.md`, plots | `results/regression/g2/full/` | `ebt.experiments.regression_g2`, `tools.regression_g2_report` |
-| MNIST denoising: per-seed results, `search.json`, `search/`, `table.md`, plots | `results/mnist/denoising/full/` | `ebt.experiments.mnist_denoising`, `tools.mnist_report` |
-| Text: per-seed results, `search.json`, `search/`, `table.md`, `samples.md`, plot | `results/text/lm/full/` | `ebt.experiments.text_lm`, `tools.text_report` |
+| G2 regression: per-seed results, `search.json`, `search/`, `table.md`, plots | `results/regression/g2/full/` | `equipoise.experiments.regression_g2`, `tools.regression_g2_report` |
+| MNIST denoising: per-seed results, `search.json`, `search/`, `table.md`, plots | `results/mnist/denoising/full/` | `equipoise.experiments.mnist_denoising`, `tools.mnist_report` |
+| Text: per-seed results, `search.json`, `search/`, `table.md`, `samples.md`, plot | `results/text/lm/full/` | `equipoise.experiments.text_lm`, `tools.text_report` |
 | Text budget and timing measurements | `results/text/measurements-2026-11-20/`, `results/text/measurements-2026-11-21/` | see [Every published file](#every-published-file-and-how-it-is-made) |
-| G3 and G4: per-seed results, `summary.json`, `table.md` | `results/<task>/g3_g4/full/` | `ebt.experiments.inference_g3_g4` |
-| G5: per-seed results, `summary.json`, `g5.json`, `table.md` | `results/<task>/g5/full/` (MNIST: `noise-<level>/` per level) | `ebt.experiments.inference_g5`, `tools.g5_report` |
+| G3 and G4: per-seed results, `summary.json`, `table.md` | `results/<task>/g3_g4/full/` | `equipoise.experiments.inference_g3_g4` |
+| G5: per-seed results, `summary.json`, `g5.json`, `table.md` | `results/<task>/g5/full/` (MNIST: `noise-<level>/` per level) | `equipoise.experiments.inference_g5`, `tools.g5_report` |
 | G3 figure | `results/g3_steps.png` | `tools.g3_figure` |
-| Checkpoints | `checkpoints/<experiment>/full/` (not committed) | the training experiments |
+| Checkpoints | `checkpoints/<experiment>/full/`; with `--output DIR`, `DIR/checkpoints/`; or `--checkpoints` (not committed) | the training experiments |
+| v1.1 text8 records (every stage but `pilot`) and C2's samples | `results/text8/lm/<tier>/<stage>/` | `equipoise.experiments.text8_lm`, `equipoise.experiments.text8_eval` |
+| v1.1 text8 runs: logs, resumable states, mark checkpoints | `checkpoints/text8_lm/<tier>/<stage>/` (not committed) | `equipoise.experiments.text8_lm` |
+| The pilot's pooled outputs | `results/v1.1-stage1/<date>/<tier>/pilot.json` | `equipoise.experiments.text8_pilot` |
+| The pilot's runs and archive | the `--sealed` directory and `<sealed>.tar`, outside the repository (not opened until the confirmatory analysis) | `equipoise.experiments.text8_pilot` |
 
 ## Figures
 
@@ -345,7 +1118,7 @@ The PNG files under `results/`, each generated by the report tool of its directo
 | `results/mnist/denoising/full/examples.png` | test images of seed 0: clean, noisy input, the one-pass denoiser's output and the EBT's output after each step | [method.md 17.6](method.md#176-metrics) |
 | `results/mnist/denoising/full/validation.png` | validation PSNR and Smooth L1 against the training step, one line per seed | [method.md 17.6](method.md#176-metrics) |
 | `results/text/lm/full/validation.png` | validation bits per character against the training step, one line per seed | [method.md 18.9](method.md#189-results-of-the-final-runs) |
-| `results/g3_steps.png` | G3: text BPC, MNIST PSNR and regression r of (b), (c1), (c2) and (c3) against 1 to 64 inference steps, mean over seeds 0–4 with the 95% t-interval as a band and the trained step count marked; regression r on a log scale | [method.md 19.5](method.md#195-results) |
+| `results/g3_steps.png` | G3: text BPC, MNIST PSNR and regression r of (b), (c1), (c2) and (c3) against 1 to 64 inference steps, mean over seeds 0–4 with the 95% t-interval as a band and the evaluated step count marked; regression r on a log scale | [method.md 19.5](method.md#195-results) |
 
 ## Durations and hardware
 
@@ -367,11 +1140,54 @@ on MPS. Recorded durations (field `seconds` of each per-seed result file):
 ```sh
 ruff check .
 ruff format --check .
-pytest                 # every test; the MPS tests are skipped where MPS is unavailable
-pytest -m "not mps"    # the CPU suite: the MPS tests deselected
+pytest                 # every test; the MPS and CUDA tests are skipped where unavailable
+pytest -m "not mps"    # the CPU suite on the Mac: the MPS tests deselected (CUDA tests skip)
+pytest -m "not mps and not cuda"   # the CPU suite on a CUDA machine
+pytest -m cuda         # the CUDA suite, on an NVIDIA GPU (method.md section 26.12)
+pytest -m w1           # the W1 checks of the text families, on the CPU, on MPS and on CUDA
 ```
 
-On the Apple M5 machine of v1.0 the CPU suite (`pytest -m "not mps"`) has 467 tests, which passed
-in 403 s on 24 November 2026, with 10 deselected. The deselected tests are the `mps` tests, in
-more than one file (`tests/test_mps.py`, `tests/test_text_training.py`). On a machine without MPS
-a plain `pytest` skips them.
+At the tag v1.0, on the Apple M5 machine of v1.0, the CPU suite (`pytest -m "not mps"`) has 467
+tests, which passed in 403 s on 24 November 2026, with 10 deselected. On 27 November 2026, with the
+code of that date, it had 904 tests, which passed in 141 s, with 13 deselected; the 13 `mps` tests
+passed on their own (`pytest -m mps`). On 28 November 2026, with the W1 checks added, it had 928
+tests, which passed in 144 s, with 36 deselected; the 36 `mps` tests passed on their own in 5 s.
+Later that day, after the fixes of the v1.1 stages, it had 957 tests, which passed in 174 s, with 37
+deselected; the 37 `mps` tests passed on their own in 12 s. After further fixes of those stages it
+had 977 tests, which passed in 320 s on a machine under load from other work, with 37 deselected;
+the 37 `mps` tests passed on their own. With the report tools and the Stage 1 measurements, it
+had 1 051 tests, of which 1 049 passed in 224 s and 2 were skipped (the checks of committed v1.1
+outputs, none committed yet), with 37 deselected; the 37 `mps` tests passed on their own in 14 s.
+The `mps` tests are in seven files:
+
+- `tests/test_mps.py`;
+- `tests/test_text_training.py`;
+- `tests/test_engine.py`;
+- `tests/test_kv_cache.py`;
+- `tests/test_memorization_latency.py`;
+- `tests/test_text8_lm.py`;
+- `tests/test_w1.py`.
+
+On a machine without MPS a plain `pytest` skips them. The `cuda` tests (`tests/test_cuda.py`, and
+the CUDA variants in `tests/test_kv_cache.py` and `tests/test_w1.py`) are skipped where CUDA is
+unavailable, so on the Mac `pytest -m "not mps"` collects and skips them; they run on the pod
+([Running v1.1 on an NVIDIA GPU (RunPod)](#running-v11-on-an-nvidia-gpu-runpod)), where the
+conftest fixture `configured_cuda` configures the device by `select_device` before each of them.
+
+The W1 checks (`pytest -m w1`, docs/method.md section 27) took these times on 28 November 2026:
+
+| Run | Command | Tests | Time |
+|---|---|---|---|
+| CPU | `pytest -m "w1 and not mps"` | 24 | 1.4 s |
+| MPS | `pytest -m "w1 and mps"` | 23 | 1.4 s |
+
+The MPS run has one test fewer because the check of the documented flag list does not depend on
+the device.
+
+Continuous
+integration runs `pytest -rs`, which lists every skipped test with its reason; there the text8
+tests that need `data/text8` or `data/text/raw` are skipped, since the data are not in the
+repository, and the v1.1 stages run on a seeded synthetic text of the 27 symbols
+(`tests/support.py: fast_text8_splits`); `EQUIPOISE_SYNTHETIC_TEXT8=1 pytest` runs them on it
+where the data are present. Checkpoints that several tests evaluate are trained once per test run by the session
+fixtures of `tests/conftest.py`, in a temporary directory.

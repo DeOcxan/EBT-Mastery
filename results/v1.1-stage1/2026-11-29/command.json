@@ -1,0 +1,667 @@
+{
+ "discard": [
+  {
+   "argv": [
+    "discard",
+    "results/v1.1-stage1/2026-11-29",
+    "--subcommands",
+    "measure",
+    "latency",
+    "--moved-to",
+    "outside the repository (the owner's archive of discarded units)",
+    "--reason",
+    "Timed on a machine a week without reboot. An M1 repeat after a reboot (2026-11-30) was faster at all 26 settings it reached: forward-backward median ratio 0.81 (0.63 to 0.98), at a higher load. M1, M6 and M7 of this directory are not used; they are measured again in results/v1.1-stage1/2026-11-30/ (owner, 2026-11-30)."
+   ],
+   "code_fingerprint": "96404dd4cc9236217dff309d31224bea09950c7b68c0f40ee80b1169ba4ec33c",
+   "started": "2026-11-30T11:30:20-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "discard",
+    "results/v1.1-stage1/2026-11-29",
+    "--subcommands",
+    "flops",
+    "--reason",
+    "D.5 column without k; superseded by the rerun of 2026-12-01",
+    "--moved-to",
+    "m5-2026-11-29"
+   ],
+   "code_fingerprint": "90f33ba002bd1382147adf0fff9b8bddc63099c90810d1ce58ddde69b7518431",
+   "started": "2026-12-01T15:28:22-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "discard",
+    "results/v1.1-stage1/2026-11-29",
+    "--subcommands",
+    "flops",
+    "--reason",
+    "computed before a docstring of metrics/__init__.py, in the code this tool runs, was corrected the same day; no number changes; superseded by the rerun on the final code of 2026-12-01",
+    "--moved-to",
+    "m5-2026-12-01-before-docstring"
+   ],
+   "code_fingerprint": "fbaf0d48f0eed5ef3ba178a67d5498190b41d898dd3d22a65917399676a61f19",
+   "started": "2026-12-01T15:35:11-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "discard",
+    "results/v1.1-stage1/2026-11-29",
+    "--subcommands",
+    "metric-choice",
+    "--reason",
+    "made by code changed on 2026-12-01 (the corrections of 1 December 2026); superseded by the rerun of 2026-12-01",
+    "--moved-to",
+    "metric-choice-2026-11-29"
+   ],
+   "code_fingerprint": "da5e49b31b65c14506c2723f982870c3d6da8b375151df7f15da58b205831cb7",
+   "started": "2026-12-01T16:48:45-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "discard",
+    "results/v1.1-stage1/2026-11-29",
+    "--subcommands",
+    "flops",
+    "--reason",
+    "made by code changed on 2026-12-02 (the thermal steady-state procedure in tools/measurement.py); superseded by the rerun of 2026-12-02",
+    "--moved-to",
+    "m5-2026-12-02"
+   ],
+   "code_fingerprint": "cf62dbd12f0999f58a169f6c44530007fdf528e4256cb56959a74777e0f5a359",
+   "started": "2026-12-02T13:37:15-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "discard",
+    "results/v1.1-stage1/2026-11-29",
+    "--subcommands",
+    "metric-choice",
+    "--reason",
+    "made by code changed on 2026-12-02 (the thermal steady-state procedure in tools/measurement.py); superseded by the rerun of 2026-12-02",
+    "--moved-to",
+    "metric-choice-2026-12-02"
+   ],
+   "code_fingerprint": "cf62dbd12f0999f58a169f6c44530007fdf528e4256cb56959a74777e0f5a359",
+   "started": "2026-12-02T13:37:16-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "discard",
+    "results/v1.1-stage1/2026-11-29",
+    "--subcommands",
+    "flops",
+    "--reason",
+    "made by code changed on 2026-12-03 (the CUDA platform: runtime/device.py and the Stage 1 tools); superseded by the rerun of 2026-12-03",
+    "--moved-to",
+    "m5-2026-12-03"
+   ],
+   "code_fingerprint": "5ec6f8af5c7f893395b277e1ceff23f1eb6bf6ba51160d96531b131ed4d074e0",
+   "started": "2026-12-03T11:32:47-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "discard",
+    "results/v1.1-stage1/2026-11-29",
+    "--subcommands",
+    "metric-choice",
+    "--reason",
+    "made by code changed on 2026-12-03 (the CUDA platform: runtime/device.py and the Stage 1 tools); superseded by the rerun of 2026-12-03",
+    "--moved-to",
+    "metric-choice-2026-12-03"
+   ],
+   "code_fingerprint": "5ec6f8af5c7f893395b277e1ceff23f1eb6bf6ba51160d96531b131ed4d074e0",
+   "started": "2026-12-03T11:32:48-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "discard",
+    "results/v1.1-stage1/2026-11-29",
+    "--subcommands",
+    "flops",
+    "--reason",
+    "made by code changed on 2026-12-03 (the provenance rules)",
+    "--moved-to",
+    "m5-2026-12-03-provenance"
+   ],
+   "code_fingerprint": "07e05ef0c654c710412c6d5d12730b4bbe921a2029a6017ab92e0d0cee36f512",
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2026-12-03T15:23:02-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "discard",
+    "results/v1.1-stage1/2026-11-29",
+    "--subcommands",
+    "metric-choice",
+    "--reason",
+    "made by code changed on 2026-12-03 (the provenance rules)",
+    "--moved-to",
+    "metric-choice-2026-12-03-provenance"
+   ],
+   "code_fingerprint": "07e05ef0c654c710412c6d5d12730b4bbe921a2029a6017ab92e0d0cee36f512",
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2026-12-03T15:23:04-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "discard",
+    "results/v1.1-stage1/2026-11-29",
+    "--subcommands",
+    "flops",
+    "--reason",
+    "made by code changed on 2026-12-04 (the CUDA records)",
+    "--moved-to",
+    "flops-2026-12-04-cuda-records"
+   ],
+   "code_fingerprint": "756f58d850c6c4e1a30142d7361b3a71f2f5ea440c5f987c67caf8100d2ffb27",
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2026-12-03T18:36:02-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "discard",
+    "results/v1.1-stage1/2026-11-29",
+    "--subcommands",
+    "metric-choice",
+    "--reason",
+    "made by code changed on 2026-12-04 (the CUDA records)",
+    "--moved-to",
+    "metric-choice-2026-12-04-cuda-records"
+   ],
+   "code_fingerprint": "756f58d850c6c4e1a30142d7361b3a71f2f5ea440c5f987c67caf8100d2ffb27",
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2026-12-03T18:36:03-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "discard",
+    "results/v1.1-stage1/2026-11-29",
+    "--subcommands",
+    "flops",
+    "--reason",
+    "made by code changed on 2026-12-03 (the energy-check verdict)",
+    "--moved-to",
+    "flops-2026-12-03-verdict"
+   ],
+   "code_fingerprint": "4a4018615481d9c3839a145df58a269a91617cdf8ed1c888fdffa2fd90465051",
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2026-12-03T21:09:03-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "discard",
+    "results/v1.1-stage1/2026-11-29",
+    "--subcommands",
+    "metric-choice",
+    "--reason",
+    "made by code changed on 2026-12-03 (the energy-check verdict)",
+    "--moved-to",
+    "metric-choice-2026-12-03-verdict"
+   ],
+   "code_fingerprint": "4a4018615481d9c3839a145df58a269a91617cdf8ed1c888fdffa2fd90465051",
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2026-12-03T21:09:03-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "discard",
+    "results/v1.1-stage1/2026-11-29",
+    "--subcommands",
+    "flops",
+    "--reason",
+    "made by code changed on 2026-12-03 (the platform identity)",
+    "--moved-to",
+    "flops-2026-12-03-identity"
+   ],
+   "code_fingerprint": "737c320ad9af896371001b519c4dadb0f766e3f81b9aadeadacc8a9114561234",
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2026-12-03T22:18:37-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "discard",
+    "results/v1.1-stage1/2026-11-29",
+    "--subcommands",
+    "metric-choice",
+    "--reason",
+    "made by code changed on 2026-12-03 (the platform identity)",
+    "--moved-to",
+    "metric-choice-2026-12-03-identity"
+   ],
+   "code_fingerprint": "737c320ad9af896371001b519c4dadb0f766e3f81b9aadeadacc8a9114561234",
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2026-12-03T22:18:38-0300",
+   "version": "0.2.0.dev0"
+  }
+ ],
+ "flops": [
+  {
+   "argv": [
+    "flops",
+    "results/v1.1-stage1/2026-11-29",
+    "--max-hours",
+    "7"
+   ],
+   "code_fingerprint": "53f9994b2af46628616486e69a4cf9cf115fe512dda58376fb07666209022750",
+   "discarded": {
+    "by": "2026-12-01T15:28:22-0300",
+    "moved_to": "outside the repository, folder m5-2026-11-29",
+    "reason": "D.5 column without k; superseded by the rerun of 2026-12-01"
+   },
+   "started": "2026-11-29T12:39:31-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "flops",
+    "results/v1.1-stage1/2026-11-29",
+    "--max-hours",
+    "7"
+   ],
+   "code_fingerprint": "cd19b371a9bcfeb448362bb1bc72485f3619427bba12139946f441ad68962db2",
+   "discarded": {
+    "by": "2026-12-01T15:35:11-0300",
+    "moved_to": "outside the repository, folder m5-2026-12-01-before-docstring",
+    "reason": "computed before a docstring of metrics/__init__.py, in the code this tool runs, was corrected the same day; no number changes; superseded by the rerun on the final code of 2026-12-01"
+   },
+   "started": "2026-12-01T15:28:30-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "flops",
+    "results/v1.1-stage1/2026-11-29",
+    "--max-hours",
+    "7"
+   ],
+   "code_fingerprint": "1adaa219c6cb2526b6acb0dff394d265b8349898908f61fa397e4cbea765dce9",
+   "discarded": {
+    "by": "2026-12-02T13:37:15-0300",
+    "moved_to": "outside the repository, folder m5-2026-12-02",
+    "reason": "made by code changed on 2026-12-02 (the thermal steady-state procedure in tools/measurement.py); superseded by the rerun of 2026-12-02"
+   },
+   "started": "2026-12-01T15:35:17-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "flops",
+    "results/v1.1-stage1/2026-11-29"
+   ],
+   "code_fingerprint": "f8a33e5af387f6d1c2bba9dca1cb63ea3a1ebbe38b6b938f61cb9cb7b7e93888",
+   "discarded": {
+    "by": "2026-12-03T11:32:47-0300",
+    "moved_to": "outside the repository, folder m5-2026-12-03",
+    "reason": "made by code changed on 2026-12-03 (the CUDA platform: runtime/device.py and the Stage 1 tools); superseded by the rerun of 2026-12-03"
+   },
+   "started": "2026-12-02T13:37:21-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "flops",
+    "results/v1.1-stage1/2026-11-29"
+   ],
+   "code_fingerprint": "83e1fbbf8525ae2b0fd60aae1d0795f9b650284cf12eb3dd253ecdbffa27a0d2",
+   "discarded": {
+    "by": "2026-12-03T15:23:02-0300",
+    "moved_to": "outside the repository, folder m5-2026-12-03-provenance",
+    "reason": "made by code changed on 2026-12-03 (the provenance rules)"
+   },
+   "started": "2026-12-03T11:32:50-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "flops",
+    "results/v1.1-stage1/2026-11-29"
+   ],
+   "code_fingerprint": "493ed5830fc810806337c3ef689d0fb7548328903e6101a580ac0fc4b5b55edd",
+   "discarded": {
+    "by": "2026-12-03T18:36:02-0300",
+    "moved_to": "outside the repository, folder flops-2026-12-04-cuda-records",
+    "reason": "made by code changed on 2026-12-04 (the CUDA records)"
+   },
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2026-12-03T15:23:07-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "flops",
+    "results/v1.1-stage1/2026-11-29"
+   ],
+   "code_fingerprint": "aeb5ba697f2f786a1298f29aa8a08d621c1bbe29caee180510a09a1139cf5348",
+   "discarded": {
+    "by": "2026-12-03T21:09:03-0300",
+    "moved_to": "outside the repository, folder flops-2026-12-03-verdict",
+    "reason": "made by code changed on 2026-12-03 (the energy-check verdict)"
+   },
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2026-12-03T18:36:10-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "flops",
+    "results/v1.1-stage1/2026-11-29"
+   ],
+   "code_fingerprint": "c6edc9cde089bb6c28641954aefa3115adbbc8320a4211168916b283b4662b37",
+   "discarded": {
+    "by": "2026-12-03T22:18:37-0300",
+    "moved_to": "outside the repository, folder flops-2026-12-03-identity",
+    "reason": "made by code changed on 2026-12-03 (the platform identity)"
+   },
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2026-12-03T21:09:07-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "flops",
+    "results/v1.1-stage1/2026-11-29"
+   ],
+   "code_fingerprint": "c55478138003c0333ddc1dcc32aad0302600a119b51d85e46c8b5f71dd3ac3f7",
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2026-12-03T22:18:42-0300",
+   "version": "0.2.0.dev0"
+  }
+ ],
+ "latency": [
+  {
+   "argv": [
+    "latency",
+    "results/v1.1-stage1/2026-11-29",
+    "--device",
+    "mps",
+    "--max-hours",
+    "6.76556"
+   ],
+   "code_fingerprint": "31ae76a0bd7bb9c5793524c85f6c92373b1a01d885cc9623cc5226188fbea03a",
+   "discarded": {
+    "by": "2026-11-30T11:30:20-0300",
+    "moved_to": "outside the repository (the owner's archive of discarded units)",
+    "reason": "Timed on a machine a week without reboot. An M1 repeat after a reboot (2026-11-30) was faster at all 26 settings it reached: forward-backward median ratio 0.81 (0.63 to 0.98), at a higher load. M1, M6 and M7 of this directory are not used; they are measured again in results/v1.1-stage1/2026-11-30/ (owner, 2026-11-30)."
+   },
+   "started": "2026-11-29T01:54:48-0300",
+   "version": "0.2.0.dev0"
+  }
+ ],
+ "measure": [
+  {
+   "argv": [
+    "measure",
+    "results/v1.1-stage1/2026-11-29",
+    "--device",
+    "mps",
+    "--max-hours",
+    "7"
+   ],
+   "code_fingerprint": "0b82674536b12ff822848e493667e4c8f3717266d9f590145d5f42be14c894eb",
+   "discarded": {
+    "by": "2026-11-30T11:30:20-0300",
+    "moved_to": "outside the repository (the owner's archive of discarded units)",
+    "reason": "Timed on a machine a week without reboot. An M1 repeat after a reboot (2026-11-30) was faster at all 26 settings it reached: forward-backward median ratio 0.81 (0.63 to 0.98), at a higher load. M1, M6 and M7 of this directory are not used; they are measured again in results/v1.1-stage1/2026-11-30/ (owner, 2026-11-30)."
+   },
+   "started": "2026-11-29T01:40:44-0300",
+   "version": "0.2.0.dev0"
+  }
+ ],
+ "metric-choice": [
+  {
+   "argv": [
+    "metric-choice",
+    "results/v1.1-stage1/2026-11-29",
+    "--max-hours",
+    "7"
+   ],
+   "code_fingerprint": "e65bb6f09d65e9bc856c7887523ae2624303805bf504a802c062941453465bf6",
+   "discarded": {
+    "by": "2026-12-01T16:48:45-0300",
+    "moved_to": "outside the repository, folder metric-choice-2026-11-29",
+    "reason": "made by code changed on 2026-12-01 (the corrections of 1 December 2026); superseded by the rerun of 2026-12-01"
+   },
+   "started": "2026-11-29T17:30:53-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "metric-choice",
+    "results/v1.1-stage1/2026-11-29",
+    "--max-hours",
+    "7"
+   ],
+   "code_fingerprint": "c080d0e14abc5a1a64bd333b165de47946cb621695677452ecabd665c9096651",
+   "discarded": {
+    "by": "2026-12-01T16:48:45-0300",
+    "moved_to": "outside the repository, folder metric-choice-2026-11-29",
+    "reason": "made by code changed on 2026-12-01 (the corrections of 1 December 2026); superseded by the rerun of 2026-12-01"
+   },
+   "started": "2026-11-29T19:05:24-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "metric-choice",
+    "results/v1.1-stage1/2026-11-29",
+    "--max-hours",
+    "7"
+   ],
+   "code_fingerprint": "77a0071216cc1edac43b687bce689a1f84868c8b857807f2484651c006fb29db",
+   "discarded": {
+    "by": "2026-12-01T16:48:45-0300",
+    "moved_to": "outside the repository, folder metric-choice-2026-11-29",
+    "reason": "made by code changed on 2026-12-01 (the corrections of 1 December 2026); superseded by the rerun of 2026-12-01"
+   },
+   "started": "2026-11-29T20:20:52-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "metric-choice",
+    "results/v1.1-stage1/2026-11-29",
+    "--max-hours",
+    "7"
+   ],
+   "code_fingerprint": "b0f2b85c8ffa956f53818709c7c317304a1dc16260907f8e0d6c875bdc433a46",
+   "discarded": {
+    "by": "2026-12-01T16:48:45-0300",
+    "moved_to": "outside the repository, folder metric-choice-2026-11-29",
+    "reason": "made by code changed on 2026-12-01 (the corrections of 1 December 2026); superseded by the rerun of 2026-12-01"
+   },
+   "started": "2026-11-29T21:45:03-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "metric-choice",
+    "results/v1.1-stage1/2026-11-29",
+    "--max-hours",
+    "4"
+   ],
+   "code_fingerprint": "03836f1c967a0496b0c3ec1280f04f035fa0cbcc242e893902e9b569435da66e",
+   "discarded": {
+    "by": "2026-12-02T13:37:16-0300",
+    "moved_to": "outside the repository, folder metric-choice-2026-12-02",
+    "reason": "made by code changed on 2026-12-02 (the thermal steady-state procedure in tools/measurement.py); superseded by the rerun of 2026-12-02"
+   },
+   "started": "2026-12-01T16:48:51-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "metric-choice",
+    "results/v1.1-stage1/2026-11-29",
+    "--max-hours",
+    "4"
+   ],
+   "code_fingerprint": "aa0dea386921dbe5c154967743d9da5c8b2ff56c0495f2981df5b7d778f1c382",
+   "discarded": {
+    "by": "2026-12-03T11:32:48-0300",
+    "moved_to": "outside the repository, folder metric-choice-2026-12-03",
+    "reason": "made by code changed on 2026-12-03 (the CUDA platform: runtime/device.py and the Stage 1 tools); superseded by the rerun of 2026-12-03"
+   },
+   "started": "2026-12-02T13:38:34-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "metric-choice",
+    "results/v1.1-stage1/2026-11-29",
+    "--max-hours",
+    "4"
+   ],
+   "code_fingerprint": "9f9ea449e16c77764cf8cc2ad4ef153ae8570b21ad0a55b33b891621c4891e7d",
+   "discarded": {
+    "by": "2026-12-03T15:23:04-0300",
+    "moved_to": "outside the repository, folder metric-choice-2026-12-03-provenance",
+    "reason": "made by code changed on 2026-12-03 (the provenance rules)"
+   },
+   "started": "2026-12-03T11:35:20-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "metric-choice",
+    "results/v1.1-stage1/2026-11-29",
+    "--max-hours",
+    "4"
+   ],
+   "code_fingerprint": "a6626bd2d1bbedaf99650def26aeb88513c7193379b6361b96f05f9afb3b327c",
+   "discarded": {
+    "by": "2026-12-03T18:36:03-0300",
+    "moved_to": "outside the repository, folder metric-choice-2026-12-04-cuda-records",
+    "reason": "made by code changed on 2026-12-04 (the CUDA records)"
+   },
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2026-12-03T15:26:20-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "metric-choice",
+    "results/v1.1-stage1/2026-11-29",
+    "--max-hours",
+    "4"
+   ],
+   "code_fingerprint": "457175aad5fee56a4837077d71c7c934443acda220874c0d3a93b1dcc58458ee",
+   "discarded": {
+    "by": "2026-12-03T21:09:03-0300",
+    "moved_to": "outside the repository, folder metric-choice-2026-12-03-verdict",
+    "reason": "made by code changed on 2026-12-03 (the energy-check verdict)"
+   },
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2026-12-03T18:38:19-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "metric-choice",
+    "results/v1.1-stage1/2026-11-29",
+    "--max-hours",
+    "4"
+   ],
+   "code_fingerprint": "bb6f45b61c203026c95cd8c6fd604c865e5b6ee926e35f5e16cd2b9d784aa071",
+   "discarded": {
+    "by": "2026-12-03T22:18:38-0300",
+    "moved_to": "outside the repository, folder metric-choice-2026-12-03-identity",
+    "reason": "made by code changed on 2026-12-03 (the platform identity)"
+   },
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2026-12-03T21:10:25-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "metric-choice",
+    "results/v1.1-stage1/2026-11-29",
+    "--max-hours",
+    "4"
+   ],
+   "code_fingerprint": "7f85d76bb17cc2ae7e207828774e609b2096af3e8723c98cd826a372e9e339fa",
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2026-12-03T22:20:01-0300",
+   "version": "0.2.0.dev0"
+  }
+ ]
+}

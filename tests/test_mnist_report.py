@@ -7,9 +7,9 @@ from pathlib import Path
 
 import torch
 
-from ebt.config import Tier
-from ebt.experiments import mnist_denoising
-from ebt.results import write_result
+from equipoise.config import Tier
+from equipoise.experiments import mnist_denoising
+from equipoise.results import write_result
 from test_mnist_training import DATA
 
 ROOT = Path(__file__).resolve().parents[1]
