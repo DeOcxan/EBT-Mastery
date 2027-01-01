@@ -3,7 +3,7 @@ training workload runs until the machine's thermal state is steady (owner, 2026-
 docs/method.md section 26.10).
 
 usage: python -m tools.v11_budget.heat_soak --dim D --depth L --seq S --batch B
-       --model {autoregressive,ebt} [--steps K] [--device {cpu,mps,cuda}] [--window-seconds 60]
+       --model {autoregressive,ebt} [--steps K] [--device {cpu,cuda}] [--window-seconds 60]
        [--minimum-windows 10] [--maximum-windows 30] [--tolerance 0.01]
 
 The workload is the training step of M1 (`tools.v11_budget.step.Training`) at the largest setting of
@@ -11,21 +11,21 @@ the grid that fits in memory: the grid at the main context in reverse order (the
 micro-batch and k first), each tried in its own process until one does not run out of memory
 (`soak`). It runs in windows of --window-seconds (60): per window the number of steps, the median
 forward-backward time of its steps and the thermal state at its end
-(`tools.v11_budget.machine.thermal`: the thermal pressure level on MPS, recorded as
-`thermal_pressure`; NVML's temperature, SM clock and clocks event reasons on CUDA, recorded as
-`gpu_thermal`). The rule is the same on both platforms. It runs at least --minimum-windows (10, so
+(`tools.v11_budget.machine.thermal`: NVML's temperature, SM clock and clocks event reasons,
+recorded as `gpu_thermal`). It runs at least --minimum-windows (10, so
 at least 10 min) and then until the medians of two consecutive windows differ by less than
 --tolerance (1%), for at most --maximum-windows (30, so at most 30 min). These are this project's
-conventions, anchored to the evidence of 2026-12-02: under M1's load the thermal pressure level rose
-to heavy about 7 minutes after the run began, so 10 minutes is that time with a margin. Generation
+conventions, anchored to the evidence of 2026-12-02 (docs/method.md section 26.10): under M1's load
+the machine reached its thermal limit about 7 minutes after the run began, so 10 minutes is that
+time with a margin. Generation
 (M6, M7) did not heat the machine there, so `latency` has no heat soak.
 
 The record, in the invocation's entry of command.json (`heat_soak`): the setting soaked and those
 that ran out of memory before it, the rule, every window and whether the plateau was reached;
 when the limit comes first the measurement starts all the same, recorded as not reached. A dry
-run (`--dry-run` of `measure`) runs one window only, recorded as dry. The child process prints
-one JSON record on standard output and ends itself when its parent is gone
-(`tools.measurement.exit_with_parent`).
+run (`--dry-run` of `measure`) runs one window only, recorded as dry. The child process, started
+through `tools.measured_child`, prints one JSON record on standard output and ends itself when its
+parent is gone.
 """
 
 import argparse
@@ -34,14 +34,8 @@ import sys
 import time
 from statistics import median
 
-from tools.measurement import (
-    TIMEOUT,
-    Record,
-    exit_with_parent,
-    log,
-    run_child,
-    thermal_pressure,
-)
+from tools import measured_child
+from tools.measurement import TIMEOUT, Record, log, run_child
 from tools.v11_budget import machine
 from tools.v11_budget.step import Training, add_setting_arguments, key
 
@@ -50,7 +44,7 @@ MINIMUM_WINDOWS, MAXIMUM_WINDOWS = 10, 30
 TOLERANCE = 0.01
 """The heat soak's windows of 1 minute, at least 10 and at most 30, and the 1% between the medians
 of two consecutive windows: this project's conventions (owner, 2026-12-02), anchored to the
-7 minutes the thermal pressure level took to reach heavy under M1's load."""
+7 minutes the machine took to reach its thermal limit under M1's load (2026-12-02)."""
 CHILD = "tools.v11_budget.heat_soak"
 FIELDS = ("dim", "depth", "seq", "batch", "model", "steps")
 """The fields of a grid setting that the heat soak's process takes."""
@@ -68,13 +62,14 @@ def soak_windows(
     minimum: int,
     maximum: int,
     tolerance: float,
+    *,
+    thermal,
     clock=time.perf_counter,
-    thermal=thermal_pressure,
-    thermal_key: str = "thermal_pressure",
 ) -> Record:
     """Run `step` (one training step, returning its forward-backward seconds) in windows of
     `window_seconds` until `plateau`, for at most `maximum` windows; each window records the
-    thermal state at its end (`thermal`) under `thermal_key`."""
+    thermal state at its end, read by `thermal` (`machine.thermal` of the device), under
+    `machine.THERMAL_KEY`."""
     if not 1 <= minimum <= maximum or not window_seconds > 0 or not tolerance > 0:
         raise ValueError("1 ≤ minimum ≤ maximum windows, window seconds > 0 and tolerance > 0")
     windows, medians, begun = [], [], clock()
@@ -83,10 +78,11 @@ def soak_windows(
         while not seconds or clock() - start < window_seconds:
             seconds.append(step())
         medians.append(median(seconds))
+        reading = thermal()
         windows.append({"window": len(windows) + 1, "steps": len(seconds),
-                        "median_seconds": medians[-1], thermal_key: thermal()})  # fmt: skip
+                        "median_seconds": medians[-1], machine.THERMAL_KEY: reading})  # fmt: skip
         print(f"heat soak window {len(windows)}: {len(seconds)} steps, median "
-              f"{medians[-1]:.4f} s, thermal {machine.thermal_label(windows[-1][thermal_key])}",
+              f"{medians[-1]:.4f} s, thermal {machine.thermal_label(reading)}",
               file=sys.stderr, flush=True)  # fmt: skip
     return {"windows": windows, "plateau": plateau(medians, minimum, tolerance),
             "seconds": clock() - begun}  # fmt: skip
@@ -117,7 +113,7 @@ def soak(args: argparse.Namespace, env, grid: list[dict]) -> Record:
                    fields["model"], fields["steps"] or None)  # fmt: skip
         log(out, f"heat soak start {name} (at least {minimum}, at most {maximum} windows)")
         stdout, reason, _ = run_child(
-            out, [sys.executable, "-m", CHILD], env, {**fields, **extra}, timeout,
+            out, measured_child.command(CHILD), env, {**fields, **extra}, timeout,
             f"heat soak {name}",
         )  # fmt: skip
         if reason is not None:
@@ -163,10 +159,8 @@ def main(args: argparse.Namespace) -> Record:
         args.maximum_windows,
         args.tolerance,
         thermal=lambda: machine.thermal(training.device),
-        thermal_key=machine.thermal_key(training.device),
     )
 
 
 if __name__ == "__main__":
-    exit_with_parent()
     print(json.dumps(main(parse()), sort_keys=True))

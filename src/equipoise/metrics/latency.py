@@ -5,8 +5,7 @@ C6 times generation alone, without the own score, for every family: time to firs
 throughput are timed through `Sampler.generate` of `inference/sampling.py` at a batch size and a
 knob value; the own score is timed apart (`time_own_score`) and reported as a C3 cost. Each:
 `warmup` calls first, then `repeats` timed calls, each read from `time.perf_counter` with the device
-synchronized before every clock read (on MPS `torch.mps.synchronize`, on CUDA
-`torch.cuda.synchronize`). The median and the 90th
+synchronized before every clock read (on CUDA `torch.cuda.synchronize`). The median and the 90th
 percentile of the timed calls are reported (NumPy's default percentile, linear between order
 statistics). `repeats_for_percentile` gives the calls needed for a percentile's error to stay within
 a margin at a confidence, by the normal approximation n = ⌈z² p (1 - p) / margin²⌉ (23 886 calls for
@@ -18,10 +17,7 @@ conditions of design.md section 5 in one record.
 import math
 import os
 import platform
-import re
 import statistics
-import subprocess
-import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -34,7 +30,13 @@ from torch import Tensor
 from equipoise.inference.sampling import Generated, Sampler
 from equipoise.runtime import make_generator, nvml
 from equipoise.runtime.device import device_settings
-from equipoise.runtime.memory import MemorySnapshot, memory_size, memory_snapshot, start_peak
+from equipoise.runtime.memory import (
+    MemorySnapshot,
+    free_memory,
+    memory_size,
+    memory_snapshot,
+    start_peak,
+)
 
 
 def repeats_for_percentile(percentile: float, margin: float, confidence: float) -> int:
@@ -44,23 +46,6 @@ def repeats_for_percentile(percentile: float, margin: float, confidence: float) 
         raise ValueError("0 < percentile < 1, margin > 0 and 0 < confidence < 1")
     z = statistics.NormalDist().inv_cdf((1 + confidence) / 2)
     return math.ceil(z * z * percentile * (1 - percentile) / margin**2)
-
-
-def free_memory() -> tuple[int | None, str | None]:
-    """Free memory from macOS's `memory_pressure` (its free percentage of `hw.memsize`), with
-    null and the reason where it is not read: outside macOS (on CUDA the device's memory is in
-    the latency record's `largest_memory`), or when the tools fail or print another form."""
-    if sys.platform != "darwin":
-        return None, f"not read outside macOS ({sys.platform})"
-    try:
-        pressure = subprocess.run(["memory_pressure"], capture_output=True, text=True).stdout
-        total = subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True)
-    except FileNotFoundError as error:
-        return None, f"memory_pressure or sysctl not run: {error}"
-    found = re.search(r"free percentage: (\d+)%", pressure)
-    if found is None or not total.stdout.strip().isdigit():
-        return None, "memory_pressure or sysctl printed another form"
-    return int(found.group(1)) * int(total.stdout) // 100, None
 
 
 @dataclass(frozen=True)
@@ -80,13 +65,19 @@ class Conditions:
     torch: str
     numpy: str
     free_memory_bytes: int | None
+    """The GPU's free memory on CUDA (`runtime.memory.free_memory`); null on the CPU. It is read
+    when the record is made, inside the measured child after its timed calls, while the child's
+    CUDA context and the memory its allocator caches still exist, so it is not comparable with
+    memory.json's reading of Stage 1, which `measure` takes before any child starts
+    (`tools/v11_budget/machine.py: memory_record`)."""
     free_memory_reason: str | None
-    """Why the free memory is null (`free_memory`); null when it was read."""
+    """Why the free memory is null; null when it was read."""
     load_average: tuple[float, float, float]
     """The 1, 5 and 15-minute load averages: the trace of other running processes, which cannot
     be listed from inside the measurement."""
     device_settings: dict
-    """The device's configuration (`runtime.device.device_settings`): on CUDA the deterministic
+    """The device's configuration (`runtime.device.device_settings`): the host's CPU and, on
+    CUDA, the deterministic
     and strict-float32 settings, the GPU, the driver, CUDA, cuDNN and the power limit."""
 
 
@@ -98,6 +89,7 @@ def conditions(
     temperature: float | None,
 ) -> Conditions:
     """The conditions now."""
+    free = free_memory(device)
     return Conditions(
         platform.platform(),
         platform.machine(),
@@ -109,7 +101,8 @@ def conditions(
         platform.python_version(),
         torch.__version__,
         np.__version__,
-        *free_memory(),
+        free["free_bytes"],
+        free["reason"],
         tuple(float(x) for x in os.getloadavg()),
         device_settings(device),
     )
@@ -132,11 +125,13 @@ TIMED_PERCENTILE = 90
 
 
 def synchronize(device: torch.device) -> None:
-    """Wait for the device's queued work (MPS, CUDA); nothing on the CPU."""
-    if device.type == "mps":
-        torch.mps.synchronize()
-    elif device.type == "cuda":
+    """Wait for the device's queued work on CUDA; nothing on the CPU. ValueError elsewhere: v1.1
+    is timed on CUDA (method.md section 26.12), and a device whose queue nothing waits for would
+    give a wrong time silently."""
+    if device.type == "cuda":
         torch.cuda.synchronize(device)
+    elif device.type != "cpu":
+        raise ValueError(f"v1.1 times the CPU and CUDA only, not {device}")
 
 
 class Measure(StrEnum):
@@ -161,7 +156,7 @@ class Latency:
     median_characters_per_second: float
     """batch size · characters / median seconds."""
     largest_memory: MemorySnapshot
-    """The snapshot with the most driver (MPS), reserved (CUDA: the peak since the timing began,
+    """The snapshot with the most reserved (CUDA: the peak since the timing began,
     `runtime.memory.memory_snapshot`) or process memory, taken after every timed call."""
     peak_memory_reset: bool
     """On CUDA, the timing began with `runtime.memory.start_peak`, before its warm-up calls: the
@@ -169,8 +164,8 @@ class Latency:
     (`torch.cuda.reset_peak_memory_stats`), so that `largest_memory` is this timing's own:
     `torch.cuda.max_memory_allocated` and `max_memory_reserved` otherwise measure the peak "since
     the beginning of this program" (their docstrings, torch 2.15); the warm-up calls, the same
-    workload, come after it, so that no timed call allocates the cache afresh. False on the CPU
-    and MPS, which keep no peak."""
+    workload, come after it, so that no timed call allocates the cache afresh. False on the CPU,
+    which keeps no peak."""
     thermal: dict | None
     """On CUDA, NVML's thermal reading of the GPU at the start and end of the timed calls
     (`runtime.nvml.thermal`: temperature, SM clock, clocks event reasons, thermal slowdown);

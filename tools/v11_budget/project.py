@@ -1,7 +1,7 @@
 """M1b: the cost of the v1.1 schedule for every feasible choice, in hours and in units of
 machine work, from the measurements of M1, M6 and M7 (Stage 1, M1b; owner, 2026-11-28); on a
 pod (`--dollars-per-hour`, owner, 2026-12-03), in hours and dollars, with no units of 7 hours,
-and with each family's achieved TFLOP/s. M1's records may come from MPS or CUDA, never both.
+and with each family's achieved TFLOP/s. M1's records come from one platform, never two.
 
 Reads OUTPUT_DIR/hardware.jsonl and oom.jsonl (M1) and, where present, latency.jsonl and
 generation.jsonl (M6, M7); writes projection.json (every choice) and projection.md (the tables,
@@ -170,7 +170,7 @@ def common_marks(passes: tuple[float, ...], autoregressive: Step) -> list[float]
 
 
 def platform_of(records: list[dict]) -> str | None:
-    """The device type of M1's records (`conditions.device`, e.g. "mps" or "cuda"); None for
+    """The device type of M1's records (`conditions.device`, e.g. "cuda"); None for
     records without it; ValueError for records of more than one platform, which are never priced
     together: results are not guaranteed reproducible across platforms."""
     found = {str(r["conditions"]["device"]).split(":")[0] for r in records
@@ -311,7 +311,7 @@ def costs(args, size, effective, spec, cooldown, steps, latency, generation) -> 
 
 
 def rate_of(args: argparse.Namespace) -> float | None:
-    """The price per hour of a pod (`--dollars-per-hour`), None for the Mac's units of 7 hours;
+    """The price per hour of a pod (`--dollars-per-hour`), None for units of 7 hours;
     ValueError for a price that is not positive."""
     rate = getattr(args, "dollars_per_hour", None)
     if rate is not None and not rate > 0:
@@ -518,7 +518,7 @@ def pod_markdown(result: dict, args: argparse.Namespace) -> str:
 
 def arguments(args: argparse.Namespace) -> dict:
     """The arguments a projection records: all but the output, the command and --max-hours, and
-    --dollars-per-hour only when given, so that a Mac's projection is that of before."""
+    --dollars-per-hour only when given, so that a projection in units is that of before."""
     return {k: v for k, v in sorted(vars(args).items())
             if k not in ("output", "command", "max_hours")
             and not (k == "dollars_per_hour" and v is None)}  # fmt: skip

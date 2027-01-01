@@ -1,14 +1,12 @@
 """The timings in a stated thermal steady state (owner, 2026-12-02; docs/method.md section 26.10):
-the thermal pressure level (`tools.measurement.thermal_pressure`), the steady state of a setting
-(`tools.measurement.steady_state`, Georges et al. 2007, section 4.2), M1's heat soak
-(`tools/v11_budget/heat_soak.py`), their records and their schema, and compare-m1's columns."""
+the steady state of a setting (`tools.measurement.steady_state`, Georges et al. 2007, section 4.2),
+M1's heat soak (`tools/v11_budget/heat_soak.py`), their records with NVML's thermal readings
+(`tools.v11_budget.machine.thermal`; null with the reason on the CPU) and their schema, and
+compare-m1's columns."""
 
 import argparse
-import ctypes
-import ctypes.util
 import itertools
 import json
-import sys
 from pathlib import Path
 
 import pytest
@@ -30,50 +28,6 @@ def measure(out: Path, *extra: str) -> int:
     return main(["measure", str(out), *TINY, "--context", "8", "--comparison-sizes",
                  "--micro-batches", "2", "--steps", "2", "--device", "cpu", "--repeats", "2",
                  *NO_WAIT, *SOAK, *extra])  # fmt: skip
-
-
-# The thermal pressure level
-
-
-def test_the_thermal_level_maps_0_to_4_to_the_names_of_osthermalnotification_h():
-    assert [measurement.thermal_level_name(level) for level in range(5)] == [
-        "nominal", "moderate", "heavy", "trapping", "sleeping"]  # fmt: skip
-    for level in (-1, 5, 10):  # 10 is "light" on iOS, never a macOS level
-        with pytest.raises(ValueError, match="outside 0 to 4"):
-            measurement.thermal_level_name(level)
-    assert measurement.thermal_pressure(lambda: 2) == {
-        "level": 2, "name": "heavy", "reason": None}  # fmt: skip
-
-
-def test_an_unreadable_or_unknown_level_is_null_with_its_reason_never_a_default(monkeypatch):
-    def unreadable():
-        raise measurement.ThermalUnreadable("notify_get_state returned status 2")
-
-    assert measurement.thermal_pressure(unreadable) == {
-        "level": None, "name": None, "reason": "notify_get_state returned status 2"}  # fmt: skip
-    unknown = measurement.thermal_pressure(lambda: 7)
-    assert unknown["level"] is None and "level 7 outside 0 to 4" in unknown["reason"]
-    monkeypatch.setattr(measurement.sys, "platform", "linux")
-    elsewhere = measurement.thermal_pressure()
-    assert elsewhere["level"] is None and elsewhere["reason"].startswith("not macOS (linux)")
-    with pytest.raises(ValueError, match="needs its reason"):
-        measurement.thermal_reading(None)
-
-
-@pytest.mark.skipif(sys.platform != "darwin", reason="libSystem is macOS's")
-def test_the_key_read_is_the_one_libsystem_exports():
-    system = ctypes.CDLL(ctypes.util.find_library("System"))
-    exported = ctypes.c_char_p.in_dll(system, "kOSThermalNotificationPressureLevelName").value
-    assert exported.decode() == measurement.THERMAL_PRESSURE_KEY
-    assert measurement.THERMAL_PRESSURE_KEY == "com.apple.system.thermalpressurelevel"
-
-
-@pytest.mark.mps
-def test_a_real_read_on_this_machine_returns_a_level_from_0_to_4():
-    reading = measurement.thermal_pressure()
-    assert reading["reason"] is None, reading["reason"]
-    assert reading["level"] in range(5)
-    assert reading["name"] == measurement.THERMAL_PRESSURE_LEVELS[reading["level"]]
 
 
 # The steady state of a setting
@@ -129,6 +83,13 @@ def test_m1_and_latency_share_the_one_steady_state_with_its_defaults():
 # M1's heat soak
 
 
+def gpu_reading(degrees):
+    """NVML's thermal reading of a GPU at `degrees` °C (`nvml.thermal`)."""
+    return {"temperature_celsius": degrees, "sm_clock_mhz": 2520, "clocks_event_reasons": [],
+            "thermal_slowdown": False, "throttled": False, "unread": {},
+            "reason": None}  # fmt: skip
+
+
 class Clock:
     """A clock that each step advances by its time."""
 
@@ -148,10 +109,10 @@ def soak_with(step_times, minimum, maximum, window=60.0, tolerance=0.01):
         clock.now += seconds
         return seconds
 
-    levels = iter(range(100))
+    degrees = iter(range(40, 140))
     return heat_soak.soak_windows(
-        step, window, minimum, maximum, tolerance, clock,
-        lambda: measurement.thermal_reading(min(next(levels), 2)),
+        step, window, minimum, maximum, tolerance, clock=clock,
+        thermal=lambda: gpu_reading(min(next(degrees), 70)),
     )  # fmt: skip
 
 
@@ -163,8 +124,8 @@ def test_the_heat_soak_runs_at_least_its_minimum_then_until_two_windows_agree_wi
     assert abs(medians[-1] / medians[-2] - 1) < 0.01
     assert all(abs(b / a - 1) >= 0.01 for a, b in itertools.pairwise(medians[:-1]))
     assert [w["window"] for w in record["windows"]] == list(range(1, len(medians) + 1))
-    assert record["windows"][0]["thermal_pressure"]["level"] == 0
-    assert record["windows"][-1]["thermal_pressure"]["name"] == "heavy"
+    assert record["windows"][0]["gpu_thermal"]["temperature_celsius"] == 40
+    assert record["windows"][-1]["gpu_thermal"]["temperature_celsius"] > 40
     flat = soak_with([30.0], minimum=10, maximum=30)
     assert len(flat["windows"]) == 10 and flat["plateau"]  # flat at once: still 10 min
 
@@ -195,12 +156,12 @@ FAKE_SOAK = """
 import json, sys
 args = dict(a[2:].split("=", 1) for a in sys.argv[1:])
 if args["model"] == "ebt":
-    sys.stderr.write("RuntimeError: MPS backend out of memory (MPS allocated: 9 GiB)\\n")
+    sys.stderr.write("torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 9 GiB\\n")
     sys.exit(1)
 windows = int(args["maximum-windows"])
 print(json.dumps({"windows": [{"window": i + 1, "steps": 3, "median_seconds": 0.5,
-                               "thermal_pressure": {"level": 1, "name": "moderate",
-                                                    "reason": None}} for i in range(windows)],
+                               "gpu_thermal": {"temperature_celsius": 60}}
+                              for i in range(windows)],
                   "plateau": windows > 1, "seconds": 60.0 * windows}))
 """
 
@@ -223,7 +184,7 @@ def test_the_heat_soak_takes_the_next_setting_when_one_runs_out_of_memory_and_a_
              "evaluate": 1} for model, steps in (("autoregressive", 0), ("ebt", 2))]  # fmt: skip
     out = tmp_path / "out"
     out.mkdir()
-    env = measurement.measurement_environment("1.0", "0.8")
+    env = measurement.child_environment()
     record = heat_soak.soak(soak_arguments(out, False), env, grid)
     assert record["setting"] == "8x1 S8 B2 autoregressive"
     assert record["not_fitting"] == [{"setting": "8x1 S8 B2 ebt k2", "reason": "out of memory"}]
@@ -243,8 +204,9 @@ def test_m1_runs_the_heat_soak_after_the_wait_before_its_first_setting_only(tmp_
     soak = first["heat_soak"]
     assert soak["setting"] == "8x1 S8 B2 ebt k2" and soak["not_fitting"] == []
     assert 2 <= len(soak["windows"]) <= 3 and not soak["dry"]
-    assert all(set(w) == {"window", "steps", "median_seconds", "thermal_pressure"}
+    assert all(set(w) == {"window", "steps", "median_seconds", "gpu_thermal"}
                for w in soak["windows"])  # fmt: skip
+    assert soak["windows"][0]["gpu_thermal"]["reason"] == "read on CUDA only, not on cpu"
     log = (out / "timing.log").read_text().splitlines()
     assert "heat soak start" in log[0] and "heat soak done" in log[1] and " start 8x1" in log[2]
     assert schema.problems(out) == []
@@ -268,14 +230,15 @@ def test_every_m1_setting_records_its_steady_state_and_its_thermal_levels(tmp_pa
         assert steady["steady"] == (steady["cov"] < 0.02)
         assert len(steady["seconds"]) == steady["iterations"]
         assert len(record["forward_backward"]["seconds"]) == 2  # the timed steps follow
-        levels = record["conditions"]["thermal_pressure"]
+        levels = record["conditions"]["gpu_thermal"]
         assert set(levels) == {"start", "end"}
-        assert all(set(levels[e]) == {"level", "name", "reason"} for e in levels)
+        assert all(set(levels[e]) == schema.GPU_READING for e in levels)
+        assert levels["start"]["temperature_celsius"] is None  # the CPU: null with the reason
         assert record["evaluation_warmup"] == 2
     assert schema.problems(out) == []
     lines = (out / "hardware.jsonl").read_text().splitlines()
     changed = json.loads(lines[0])
-    del changed["conditions"]["thermal_pressure"]
+    changed["conditions"]["thermal_pressure"] = changed["conditions"].pop("gpu_thermal")
     (out / "hardware.jsonl").write_text(json.dumps(changed) + "\n")
     assert schema.problems(out) == [
         f"{out / 'hardware.jsonl'}:1: a steady state or thermal level of other fields"
@@ -291,10 +254,10 @@ def test_every_m6_timing_and_m7_batch_records_its_steady_state_and_its_thermal_l
         for kind in ("time_to_first_character", "throughput"):
             assert 10 <= record["steady_state"][kind]["iterations"] <= 30
             assert record[kind]["warmup"] == 0 and record[kind]["repeats"] == 2
-            assert set(record[kind]["conditions"]["thermal_pressure"]) == {"start", "end"}
+            assert set(record[kind]["conditions"]["gpu_thermal"]) == {"start", "end"}
     for record in read_lines(out / "generation.jsonl"):
         assert set(record["steady_state"]) == set(record["conditions"]) == {"1", "2"}
-        assert all("thermal_pressure" in c for c in record["conditions"].values())
+        assert all("gpu_thermal" in c for c in record["conditions"].values())
     assert schema.problems(out) == []
 
 
@@ -317,17 +280,40 @@ def test_compare_m1_prints_each_runs_thermal_levels_and_steady_flags(tmp_path, c
     def run(name, levels, steady):
         directory = tmp_path / name
         directory.mkdir()
-        thermal = {edge: measurement.thermal_reading(level, None if level is not None else "x")
-                   for edge, level in zip(("start", "end"), levels, strict=True)}  # fmt: skip
+        thermal = {edge: gpu_reading(level) for edge, level in zip(("start", "end"), levels,
+                                                                  strict=True)}  # fmt: skip
         (directory / "hardware.jsonl").write_text(json.dumps({
             "key": "s1", "forward_backward": {"median": 1.0},
             "steady_state": {"steady": steady},
-            "conditions": {"load_average": [1.0, 0, 0], "thermal_pressure": thermal},
+            "conditions": {"load_average": [1.0, 0, 0], "gpu_thermal": thermal},
         }) + "\n")  # fmt: skip
         return directory
 
-    first, second = run("a", (0, 1), True), run("b", (2, None), False)
+    first, second = run("a", (50, 61), True), run("b", (72, None), False)
     assert main(["compare-m1", str(first), str(second)]) == 0
     printed = capsys.readouterr().out
     assert "| A thermal | B thermal | A steady | B steady | within 10% |" in printed
-    assert "| s1 | 1.0000 | 1.0000 | 1.000 | 1.00 | 1.00 | 0→1 | 2→? | yes | no | yes |" in printed
+    assert (
+        "| s1 | 1.0000 | 1.0000 | 1.000 | 1.00 | 1.00 | 50→61 °C | 72→? °C | yes | no | yes |"
+        in printed
+    )
+
+
+def test_the_heat_soak_requires_its_thermal_reader_and_writes_the_one_thermal_key():
+    """`soak_windows` takes the device's thermal reader as a required argument, so a soak never
+    records another device's state by default; its windows carry `machine.THERMAL_KEY`, the one
+    key (the function `machine.thermal_key`, whose argument went unused, is gone). Before, the
+    reader defaulted to the CPU's and the key was an argument."""
+    from tools.v11_budget import machine
+
+    ticks = itertools.count(0.0, 61.0)  # each read of the clock a window later
+
+    def clock():
+        return next(ticks)
+
+    with pytest.raises(TypeError, match="thermal"):
+        heat_soak.soak_windows(lambda: 1.0, 60.0, 1, 1, 0.01, clock=clock)
+    record = heat_soak.soak_windows(lambda: 1.0, 60.0, 1, 1, 0.01, clock=clock,
+                                    thermal=lambda: gpu_reading(50))  # fmt: skip
+    assert set(record["windows"][0]) == {"window", "steps", "median_seconds", machine.THERMAL_KEY}
+    assert not hasattr(machine, "thermal_key")

@@ -37,10 +37,9 @@ args = dict(a[2:].split("=", 1) for a in sys.argv[1:])
 with open(args["log"], "a") as log:
     log.write(args["model"] + "\\n")
 with open(args["log"] + ".environment", "a") as log:
-    log.write(os.environ["PYTORCH_MPS_HIGH_WATERMARK_RATIO"] + " "
-              + os.environ["PYTORCH_MPS_LOW_WATERMARK_RATIO"] + "\\n")
+    log.write(os.environ["EQUIPOISE_MEASUREMENT_PARENT"] + " " + sys.argv[0] + "\\n")
 if args["model"] == "ebt":
-    sys.stderr.write("RuntimeError: MPS backend out of memory (MPS allocated: 9 GiB)\\n")
+    sys.stderr.write("torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 9 GiB\\n")
     sys.exit(1)
 print(json.dumps({"key": "%sx%s S%s B%s %s" % (args["dim"], args["depth"], args["seq"],
                   args["batch"], args["model"]), "seq": int(args["seq"])}))
@@ -250,27 +249,58 @@ def test_m11_coverage_is_token_and_type_weighted():
     }  # fmt: skip
 
 
-def test_m1_runs_each_child_with_both_watermarks_and_refuses_a_low_above_the_high(
-    tmp_path, fake_child
-):
+def test_m1_starts_each_child_through_measured_child_with_its_parent(tmp_path, fake_child):
+    """Every child of M1 (the heat soak's and each setting's) starts through
+    `tools.measured_child`, which ties it to its parent before the setting's module is imported,
+    and carries this process's PID as its parent. Before, the child ran the setting's module
+    directly and tied itself to its parent only after its imports (torch's among them)."""
     out = tmp_path / "stage1"
     assert measure(out) == 0
-    watermarks = Path(f"{fake_child}.environment").read_text().splitlines()
-    assert watermarks == ["1.0 0.8", "1.0 0.8"]
-    memory = json.loads((out / "memory.json").read_text())
-    assert (memory["high_watermark_ratio"], memory["low_watermark_ratio"]) == ("1.0", "0.8")
+    lines = Path(f"{fake_child}.environment").read_text().splitlines()
+    assert [line.split()[0] for line in lines] == [str(os.getpid())] * 2
+    assert all(line.split()[1].endswith("fake_step.py") for line in lines)
+    started = []
+    original = measurement.subprocess.Popen
+
+    class Recorded(original):
+        def __init__(self, command, **kwargs):
+            started.append(command)
+            super().__init__(command, **kwargs)
+
     other = tmp_path / "other"
-    with pytest.raises(ValueError, match=r"low watermark ratio 0\.9 must lie in"):
-        measure(other, "--high-watermark-ratio", "0.5", "--low-watermark-ratio", "0.9")
-    assert not (other / "memory.json").exists()
-    assert fake_child.read_text().split() == ["autoregressive", "ebt"]  # no setting started
+    try:
+        measurement.subprocess.Popen = Recorded
+        assert measure(other) == 0
+    finally:
+        measurement.subprocess.Popen = original
+    assert [c[1:3] for c in started] == [["-m", "tools.measured_child"]] * len(started)
+    assert {c[3] for c in started} == {"tools.v11_budget.heat_soak", "fake_step"}
 
 
-def test_m6_measures_in_a_child_started_with_both_watermarks(tmp_path, monkeypatch):
-    """The ratios are in the environment the measuring process starts with, not set in this
-    process after torch is imported."""
-    for name in ("PYTORCH_MPS_HIGH_WATERMARK_RATIO", "PYTORCH_MPS_LOW_WATERMARK_RATIO"):
-        monkeypatch.setenv(name, "")  # restored after the test
+def test_m1_reads_no_macos_tool_for_its_memory_record(tmp_path, fake_child, monkeypatch):
+    """memory.json comes from the one free-memory definition (`runtime.memory.free_memory`,
+    NVML's on CUDA, null with the reason on the CPU): no `memory_pressure` or `sysctl` is run.
+    Before, `tools.measurement.free_memory` ran `memory_pressure`, which Linux lacks: M1 stopped
+    with FileNotFoundError before its first setting on the pod (2026-12-31)."""
+    original = subprocess.run
+
+    def no_macos_tools(command, *args, **kwargs):
+        if command and command[0] in ("memory_pressure", "sysctl"):
+            raise FileNotFoundError(2, "No such file or directory", command[0])
+        return original(command, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", no_macos_tools)
+    out = tmp_path / "stage1"
+    assert measure(out) == 0
+    memory = json.loads((out / "memory.json").read_text())
+    assert set(memory) == schema.DOCUMENTS["memory.json"] and memory["device"] == "cpu"
+    assert memory["gpu_memory"]["free_bytes"] is None
+    assert memory["gpu_memory"]["reason"] == "read on CUDA only, not on cpu"
+
+
+def test_m6_measures_in_a_child_started_through_measured_child(tmp_path, monkeypatch):
+    """The measuring process of latency starts through `tools.measured_child`, with this
+    process's PID as its parent in the environment it starts with."""
     started = []
     original = subprocess.Popen
 
@@ -284,13 +314,10 @@ def test_m6_measures_in_a_child_started_with_both_watermarks(tmp_path, monkeypat
     assert main(["latency", str(out), *TINY, "--device", "cpu", "--batches", "1",
                  "--timings", "1", "--repeats", "1", "--characters", "2",
                  "--knobs", "1", "--lengths", "2", "--generation-repeats", "1",
-                 "--high-watermark-ratio", "0.9", "--low-watermark-ratio", "0.7",
                  *NO_WAIT]) == 0  # fmt: skip
     ((command, env),) = started
-    assert command[:3] == [sys.executable, "-m", "tools.v11_budget.latency"]
-    assert (env["PYTORCH_MPS_HIGH_WATERMARK_RATIO"], env["PYTORCH_MPS_LOW_WATERMARK_RATIO"]) == (
-        "0.9", "0.7")  # fmt: skip
-    assert os.environ["PYTORCH_MPS_HIGH_WATERMARK_RATIO"] == ""  # this process is unchanged
+    assert command[:4] == [sys.executable, "-m", "tools.measured_child", "tools.v11_budget.latency"]
+    assert env["EQUIPOISE_MEASUREMENT_PARENT"] == str(os.getpid())
     assert (
         len(read_lines(out / "latency.jsonl")) == 2
         and len(read_lines(out / "generation.jsonl")) == 2
@@ -299,14 +326,19 @@ def test_m6_measures_in_a_child_started_with_both_watermarks(tmp_path, monkeypat
     assert invocation["code_fingerprint"] == tool_fingerprint("tools.v11_budget.latency")
 
 
-def test_m1_refuses_to_resume_with_other_watermarks_before_any_setting(tmp_path, fake_child):
+def test_m1_refuses_to_resume_a_directory_of_another_device_before_any_setting(
+    tmp_path, fake_child
+):
     out = tmp_path / "stage1"
     assert measure(out) == 0
     (out / "oom.jsonl").unlink()  # the EBT's setting is to be measured again
+    memory = json.loads((out / "memory.json").read_text())
+    (out / "memory.json").write_text(json.dumps({**memory, "device": "cuda"}))
     calls = fake_child.read_text()
-    with pytest.raises(ValueError, match=r"memory.json records the watermark ratios 1\.0 / 0\.8"):
-        measure(out, "--low-watermark-ratio", "0.7")
+    with pytest.raises(ValueError, match=r"memory\.json records a measurement on .cuda."):
+        measure(out)
     assert fake_child.read_text() == calls  # no setting started
+    (out / "memory.json").write_text(json.dumps(memory))
     assert measure(out) == 0 and fake_child.read_text() == calls + "ebt\n"
 
 
@@ -513,11 +545,25 @@ def child_of(pid: int, seconds: float = 60) -> int:
 
 
 def alive(pid: int) -> bool:
+    """Whether the process `pid` still runs: it exists (signal 0) and is no zombie. A zombie has
+    ended ("a process that has terminated execution, but has not yet been wait(2)ed for",
+    kill(2)) and is reaped only when its new parent waits: by init(1), "or by the nearest
+    "subreaper"" (wait(2)); in a container whose PID 1 reaps nothing it stays one, and signal 0
+    still finds it. Its state is read from /proc/PID/stat on Linux (the third field, "Z" for a
+    zombie, proc_pid_stat(5)) and from ps(1) elsewhere."""
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
-    return True
+    stat = Path(f"/proc/{pid}/stat")
+    if sys.platform == "linux" and stat.exists():
+        try:
+            state = stat.read_text().rsplit(")", 1)[1].split()[0]
+        except (FileNotFoundError, IndexError):
+            return False
+        return state != "Z"
+    found = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
+    return bool(found.stdout.strip()) and not found.stdout.strip().startswith("Z")
 
 
 @pytest.mark.parametrize(
@@ -549,6 +595,65 @@ def test_no_measured_child_outlives_its_parent_ended_by_a_signal(tmp_path, subco
     finally:
         if parent.poll() is None:
             parent.kill()
+
+
+SLOW_IMPORT = """
+import time
+time.sleep(600)  # a module still importing, as torch from a slow volume
+"""
+SPAWNER = """
+import subprocess, sys
+from tools import measured_child
+from tools.measurement import child_environment
+child = subprocess.Popen(measured_child.command("slow_import"), env=child_environment())
+print(child.pid, flush=True)
+child.wait()
+"""
+
+
+def test_a_child_still_importing_ends_when_its_parent_is_killed(tmp_path):
+    """The parent killed by SIGKILL, which no handler sees, while its child's module is still
+    importing: the child ends within a few seconds (`tools.measured_child`: on Linux the kernel's
+    parent-death signal, PR_SET_PDEATHSIG(2const); everywhere the parent check, made before the
+    module is imported). Before, the child tied itself to its parent only after its imports, so a
+    slow import of torch left it running (the latency child "outlived its parent" on the pod,
+    2026-12-31)."""
+    (tmp_path / "slow_import.py").write_text(SLOW_IMPORT)
+    environment = {
+        **os.environ,
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": os.pathsep.join([str(tmp_path), str(ROOT), str(ROOT / "src")]),
+    }
+    parent = subprocess.Popen([sys.executable, "-c", SPAWNER], cwd=ROOT, env=environment,
+                              stdout=subprocess.PIPE, text=True)  # fmt: skip
+    try:
+        child = int(parent.stdout.readline())
+        time.sleep(1.0)  # the child is in its module's import
+        assert alive(child)
+        parent.kill()
+        parent.wait(timeout=30)
+        deadline = time.monotonic() + 5
+        while alive(child) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        assert not alive(child), f"the child {child} outlived its parent"
+    finally:
+        if parent.poll() is None:
+            parent.kill()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="prctl(2) is Linux's")
+def test_on_linux_a_measured_child_holds_the_parent_death_signal(tmp_path):
+    """PR_GET_PDEATHSIG (2) of a process started through `tools.measured_child` reads SIGKILL."""
+    (tmp_path / "read_signal.py").write_text(
+        "import ctypes\nlibc = ctypes.CDLL(None)\nfound = ctypes.c_int(0)\n"
+        "libc.prctl(2, ctypes.byref(found), 0, 0, 0)\nprint(found.value)\n"
+    )
+    environment = {**os.environ, "PYTHONPATH": os.pathsep.join([str(tmp_path), str(ROOT)])}
+    from tools import measured_child
+
+    done = subprocess.run(measured_child.command("read_signal"), cwd=ROOT, env=environment,
+                          capture_output=True, text=True, check=True)  # fmt: skip
+    assert int(done.stdout) == signal.SIGKILL
 
 
 def test_m1s_child_times_the_evaluation_only_when_asked(monkeypatch):

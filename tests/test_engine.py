@@ -1034,40 +1034,12 @@ def test_the_log_has_every_field_of_design_5_1_and_refuses_another_schema(uninte
     assert run_log.from_line(run_log.to_line(sample)) == sample
 
 
-MPS_RESUME_TOLERANCE = 6e-5
-"""Largest absolute weight difference allowed between a resumed and an uninterrupted MPS run of
-16 steps of the small EBT (float32): 4 times the largest difference measured over 20 resumes on
-26 November 2026, 1.32e-5, rounded up (docs/numerics.md, Reproducibility)."""
-
-
-@pytest.mark.mps
-@pytest.mark.skipif(not torch.backends.mps.is_available(), reason="MPS backend not available")
-def test_a_resumed_mps_run_stays_within_the_measured_tolerance(tmp_path):
-    mps = torch.device("mps")
-    full = build_setup(tmp_path / "full", "ebt", ebt_schedule(), device=mps, dtype=torch.float32)
-    train_to_marks(full, SETTINGS)
-    first = build_setup(tmp_path / "part", "ebt", ebt_schedule(), device=mps, dtype=torch.float32)
-    train_to_marks(first, replace(SETTINGS, max_steps=7))
-    second = build_setup(
-        tmp_path / "part", "ebt", ebt_schedule(), seed=5, device=mps, dtype=torch.float32,
-        recorded_seed=0,
-    )  # fmt: skip
-    assert resume(second, SETTINGS).finished
-    pairs = zip(
-        full.objective.module.state_dict().values(),
-        second.objective.module.state_dict().values(),
-        strict=True,
-    )
-    largest = max((a.cpu() - b.cpu()).abs().max().item() for a, b in pairs)
-    assert largest <= MPS_RESUME_TOLERANCE
-
-
 @pytest.mark.cuda
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA backend not available")
 def test_a_resumed_cuda_run_equals_the_uninterrupted_one_bitwise(tmp_path):
-    """The counterpart of the MPS resume check on CUDA, configured by `select_device`
-    (deterministic algorithms, strict float32): a run stopped at step 7 and resumed ends bitwise
-    equal to the run trained without a stop."""
+    """A run on CUDA, configured by `select_device` (deterministic algorithms, strict float32),
+    stopped at step 7 and resumed ends bitwise equal to the run trained without a stop: v1.1 runs
+    on CUDA only, and its resumption is exact there (docs/numerics.md, Reproducibility)."""
     cuda = torch.device("cuda")
     full = build_setup(tmp_path / "full", "ebt", ebt_schedule(), device=cuda, dtype=torch.float32)
     train_to_marks(full, SETTINGS)

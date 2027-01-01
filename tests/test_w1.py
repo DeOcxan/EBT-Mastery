@@ -7,9 +7,15 @@
   run builds (`FamilyConfig.ebt_v1_1` through `text8_setup.family_config`), and the worked example
   of one evaluation thinking step (method.md section 5.3), whose numbers are read from method.md.
 
-Every check runs on the CPU in float64, compared exactly up to float64 rounding, and on MPS and on
-CUDA in float32 within the stated tolerance (design.md section 4.9, item 20; method.md sections 27.3
-and 26.12).
+Every check runs on the CPU in float64, compared exactly up to float64 rounding, and on CUDA in
+float32 within the stated tolerance (design.md section 4.9, item 20; method.md sections 27.3 and
+26.12). On MPS, in float32, run only the checks that execute code v1.0 runs on MPS (owner,
+2027-01-01: an MPS test stays only where it checks a path v1.0 runs on MPS): the three
+autoregressive checks (RMSNorm, the rotary positions, the block), whose modules v1.0's `text_lm`
+builds on MPS; the S2 flag checks in `ON_DEVICE`, which run the model's or the loop's code; and
+the worked example, which runs one thinking step of the loop. The flag checks that read
+configuration values run on the CPU and on CUDA only, and the check of the documented flag list
+does not depend on the device.
 """
 
 import ast
@@ -387,6 +393,24 @@ CHECKS = {
 }
 """A check of the v1.1 value of every flag that has one fixed in the code."""
 
+ON_DEVICE = {
+    "truncate_mcmc", "no_mcmc_detach", "norm_pred", "scale_alpha_with_energy",
+    "randomize_mcmc_step_size_scale", "normalize_initial_condition", "mcmc_step_size",
+}  # fmt: skip
+"""The flags whose check executes the model's or the loop's code on the device: a training call
+of the loop, `after_step`, `step_size.scale`, `step_size.from_jitter`, `transform_candidate` and
+`step_size.value` (its clamp). They run on MPS too: v1.0 runs the same code on MPS (`text_lm`
+builds S2, `thinking_config`, with the energy-scaled step, the jitter, k in {2, 3, 4} and
+Langevin noise, and builds the EBT through `ADAPTERS[Family.EBT].build`, as `v1_1_ebt` does). The
+other checks read configuration values or run on the CPU alone, so no device variant adds to
+them; they run on the CPU and on CUDA (owner, 2027-01-01)."""
+FLAG_DEVICES = [
+    pytest.param(flag, *device.values, marks=device.marks, id=f"{flag}-{device.id}")
+    for flag in CHECKS
+    for device in DEVICES
+    if device.id != "mps" or flag in ON_DEVICE
+]
+
 NOT_CHECKED = {
     **dict.fromkeys(
         ("peak_learning_rate", "warm_up_steps", "max_steps"),
@@ -457,8 +481,7 @@ def test_every_documented_flag_is_checked_or_has_a_reason():
     assert named and all(f"def {name}(" in engine_tests for name in named)
 
 
-@pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("flag", list(CHECKS))
+@pytest.mark.parametrize(("flag", "device"), FLAG_DEVICES)
 def test_s2_flag_has_its_documented_value_in_the_v1_1_ebt(flag, device):
     CHECKS[flag](*v1_1_ebt(device), device)
 
@@ -543,8 +566,8 @@ def test_worked_example_of_one_evaluation_step_is_the_published_table(device):
     """One evaluation step of the S2 loop of the v1.1 EBT as a run builds it (`built.loop` of
     `family_config`, with the table's α; `ThinkingLoop.infer` with the EBT's evaluated inference
     at one step) on the energy of method.md section 5.3. On the CPU the loop and the scalar
-    computation print exactly the published digits; on MPS the loop agrees with them within the
-    tolerance of method.md section 27.3."""
+    computation print exactly the published digits; on CUDA and on MPS, where v1.0 runs the same
+    loop, the loop agrees with them within the tolerance of method.md section 27.3."""
     table = published_example()
     dtype = DTYPES[device]
     logits, w = numbers(table[ROWS[0]]), numbers(table[ROWS[1]])

@@ -14,8 +14,8 @@ usage: python -m tools.v11_budget {measure,project,flops,latency,span-index,pref
 - `latency` (M6 and M7, `latency.py`): latency repeatability and generation cost per character;
   with `--pricing`, one timing per setting, for M1b's pricing of the evaluation;
 - `metric-choice` (M12, `metric_choice.py`): the evidence for item 8's metric parameters;
-- `energy-check` (item 23, `energy_check.py`): the chip's (or the GPU's) energy over idle, load
-  and idle, with its checks;
+- `energy-check` (item 23, `energy_check.py`): the GPU's energy over idle, load and idle, with
+  its checks;
 - `span-index` (M8, `span_index.py`): the span index on 90 000 000 random characters;
 - `prefixes` (M11, `prefixes.py`): the representativeness of the C5 prefixes;
 - `discard` (`discard.py`): marks the invocations of a subcommand discarded, its records moved
@@ -30,7 +30,7 @@ record the wait in command.json (`common.settle`; owner, 2026-11-30; the thresho
 They measure in a stated thermal steady state (owner, 2026-12-02): every timed setting first runs
 its own workload until the coefficient of variation of its last 10 iterations is below 0.02, for
 at most 30 (`tools.measurement.steady_state`), and records the thermal state at its start and
-end (`machine.thermal`: the thermal pressure level on MPS, NVML's reading on CUDA); `measure`
+end (`machine.thermal`: NVML's reading; v1.1 is timed on CUDA only, owner, 2026-12-31); `measure`
 also runs a heat soak after the wait (`heat_soak.py`), recorded in command.json.
 
 The timing subcommands add --dry-run: the same launch path on a tiny grid, into a scratch

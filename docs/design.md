@@ -845,9 +845,10 @@ v1.1 (autoregressive and EBT under the protocol):
 19. The comparison set of v1.1 (section 4.5). Status: fixed 2026-11-29 (owner): the EBT against
     the autoregressive model, the only pair of v1.1.
 20. How each family's W1 check against its reference runs on this hardware. Status: decided
-    (owner, 2026-11-28). The checks are exact in float64 on the CPU. The same checks run on MPS
-    in float32, with a stated tolerance. The pytest marker `w1` selects them (method.md section
-    27.3).
+    (owner, 2026-11-28; revised 2027-01-01). The checks are exact in float64 on the CPU. The same
+    checks run on CUDA, v1.1's platform, in float32 with a stated tolerance, and on MPS only where
+    they execute code that v1.0 runs on MPS. The pytest marker `w1` selects them (method.md
+    section 27.3).
 21. The W5 budget, the same for every family: the number of ablated components, the runs per
     component, and the compute mark and data size of those runs. Status: fixed in part
     2026-11-27: W5 has no decision rule of its own; it uses that of section 4.5 and item 1, Holm
@@ -866,8 +867,10 @@ v1.1 (autoregressive and EBT under the protocol):
     instantaneous power, since on A100 and H100 GPUs "only 25% of the runtime is sampled for power
     consumption" ([Yang power]); a GPU without the counter records null with the reason; the host's
     input energy is not available, so the checks that need it are "not applicable on this
-    platform". Closed after the energy check (`energy-check`, run before M1) has passed on the
-    platform the timings are made on.
+    platform". v1.1 is measured on CUDA only (owner, 2026-12-31): the Mac's sources of option 3
+    (the IOReport counters through zeus-apple-silicon, the power telemetry) were removed with
+    their checks, and the energy check judges the GPU's counter alone. Closed after the energy
+    check (`energy-check`, run before M1) has passed on the platform the timings are made on.
 24. The fill-in-the-middle variant for C8: trained at the same compute marks as the other C8
     models, with the tuned settings of the autoregressive model and no separate search. Reason: C8
     tests infilling, not tuning, and the other families infill without a separate model. Status:
@@ -1164,7 +1167,7 @@ follows the same rule, with the hypothesis and decision rule of C10. Status: ope
 | Training stability, hyperparameter sensitivity | C7: the loss of the primary metric across the common learning-rate grid (1/4, 1/2, 1, 2 and 4 times the best learning rate, same seeds), summarized per seed by the learning-rate sensitivity of [Wortsman] (section 4.9, item 17), and the fraction of diverged runs | all | per-chunk validation losses of every run | the grid is relative to each family's tuned optimum |
 | Calibration (supplementary) | calibration of next-character probabilities: the expected calibration error of the top-1 confidence with 15 equal-width bins, as [Guo] Table 1 ("ECE (%) (with M = 15 bins)"; item 8) | families with next-character probabilities | per-position probabilities | — |
 | Infilling quality | quality of a filled missing middle span | families that can infill, from v1.2; the autoregressive family with a fill-in-the-middle variant [FIM]; not the causal EBT | raw infills with settings | — |
-| Energy per character (supplementary) | energy used per generated character above idle: the chip's (IOReport counters), cross-checked by the system's input energy (item 23; method.md section 26.11) | all | chip and system energy of each timed window, idle power | no decision on it |
+| Energy per character (supplementary) | energy used per generated character above idle: the GPU's, from NVML's cumulative energy counter (item 23; method.md section 26.11) | all | GPU energy of each timed window, idle power | no decision on it |
 
 A metric with no question is supplementary: calibration, diversity and memorization. The
 compression ratio is a diagnostic, added 26 November 2026: it explains a result and decides

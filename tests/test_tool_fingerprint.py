@@ -148,7 +148,24 @@ GPU identity is the GPU's name, compute capability and SM count and the CUDA and
 (NVIDIA cuBLAS 13.2.2, section 2.1.4), without the UUID and the driver, which stay recorded;
 through `equipoise.runtime` this changes every experiment that imports it, the v1.0 ones
 included. On the CPU and MPS nothing a v1.0 experiment computes changed; the reference test,
-rerun, guards the v1.0 numbers."""
+rerun, guards the v1.0 numbers. Updated for v1.1 on CUDA only, on Linux, of 31 December 2026 (owner;
+method.md section 26.12): `runtime/device.py` records the host's CPU (`host_cpu`) with every
+device, `runtime/nvml.py` gains `MEMORY_FIELDS` and `not_on`, and `runtime/memory.py` holds the
+one free-memory definition of v1.1 (`free_memory`, NVML's) and loses its MPS branch; through
+`equipoise.runtime` these change every experiment that imports it, the v1.0 ones included (28 of
+32; `evaluation_config`, `protocol_files`, `report_config` and `sample_quality` unchanged). With
+them `metrics/latency.py` (its macOS `free_memory` and its MPS synchronization removed),
+`text8_setup` (`machine_name` replaced by `device.cpu_model`), `cli` (`V1_1_DEVICES`) and
+`text8_common` (the v1.1 experiments take the CPU and CUDA only). No function a v1.0 experiment
+calls changed its arithmetic, and `select_device`'s MPS path is unchanged; the reference test,
+rerun, guards the v1.0 numbers. Updated on 1 January 2027 for `training/engine.py` alone, the
+docstring of `RunProvenance` (v1.1 on CUDA only), which changes the ten v1.1 modules that import
+the engine: `evaluation_v11`, `generation_v11`, `pilot`, `selection_v11`, `text8_eval`,
+`text8_lm`, `text8_pilot`, `text8_setup`, `training_stages` and `tuning`. No v1.0 experiment
+imports it, and none changed. Updated again on 1 January 2027 for `metrics/latency.py` alone, the
+docstring of `Conditions.free_memory_bytes` (when the free memory of a timing is read), which
+changes the three v1.1 modules that import it: `generation_v11`, `selection_v11` and
+`text8_eval`. No v1.0 experiment imports it, and none changed."""
 
 
 def test_every_experiment_fingerprint_is_the_recorded_one():

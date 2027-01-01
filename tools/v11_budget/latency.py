@@ -24,21 +24,22 @@ shares; owner, 2026-12-02): calls of the timed kind are run until the coefficien
 the last 10 calls' times is below 0.02, for at most 30 calls, in place of the fixed warm-up calls
 of before (10 for M6, 1 for M7); the timed calls follow either way, and the record holds the calls
 run, the final coefficient of variation and whether the steady state was reached
-(`steady_state`). The thermal state (`tools.v11_budget.machine.thermal`: the thermal pressure
-level on MPS, NVML's temperature, SM clock and clocks event reasons on CUDA) is read before each
+(`steady_state`). The thermal state (`tools.v11_budget.machine.thermal`: NVML's temperature, SM
+clock and clocks event reasons) is read before each
 steady state and after the timed calls, and recorded in the conditions of each timing with the
 device's configuration (`device_settings`). Generation did not heat the machine (the evidence
 of 2026-12-02, docs/method.md section 26.10), so there is no heat soak here.
 
-The measurement runs in a child process (`python -m tools.v11_budget.latency`) started with the
-environment of M1's children (`tools.v11_budget.machine.child_environment`: on MPS the memory limits
-of M1, --high-watermark-ratio and --low-watermark-ratio; on CUDA CUBLAS_WORKSPACE_CONFIG, the child
-configured by `equipoise.runtime.device.select_device` before any work), so that they are set before
-Python starts, with /dev/null as its standard input. Before the first setting it measures, the child
-waits for a settled machine (--settle-load, --settle-minutes, as M1) and records the wait in this
-invocation in command.json. The child ends itself when this process is gone, and SIGTERM and SIGHUP
-end this process as Ctrl-C does, the child killed (`tools.measurement`). The child exits 0 when
-every setting is done and 3 when --max-hours stopped it."""
+The measurement runs in a child process (`tools.v11_budget.latency`, started through
+`tools.measured_child`) with the environment of M1's children (`tools.v11_budget.machine.
+child_environment`: on CUDA CUBLAS_WORKSPACE_CONFIG, the child configured by
+`equipoise.runtime.device.select_device` before any work), so that it is set before Python starts,
+with /dev/null as its standard input. v1.1 is timed on CUDA only (--device cuda, the default;
+owner, 2026-12-31); --device cpu runs the same path for the tests. Before the first setting it
+measures, the child waits for a settled machine (--settle-load, --settle-minutes, as M1) and records
+the wait in this invocation in command.json. The child ends itself when this process is gone, and
+SIGTERM and SIGHUP end this process as Ctrl-C does, the child killed (`tools.measurement`). The
+child exits 0 when every setting is done and 3 when --max-hours stopped it."""
 
 import argparse
 import dataclasses
@@ -54,20 +55,17 @@ from pathlib import Path
 import torch
 
 from equipoise.config import HEAD_WIDTH, Family, TextTransformerConfig
+from equipoise.experiments.cli import V1_1_DEVICES
 from equipoise.experiments.protocol_config import S2_THINKING
 from equipoise.experiments.units import Deadline
 from equipoise.metrics.latency import Measure, synchronize, time_generation
 from equipoise.results import read_json
-from equipoise.runtime.device import DEVICES, select_device
+from equipoise.runtime.device import select_device
 from equipoise.runtime.seeding import make_generator, seed_everything
 from equipoise.tasks.families import ADAPTERS
 from equipoise.tasks.sampling_adapters import SAMPLING
-from tools.measurement import (
-    add_steady_arguments,
-    exit_on_signals,
-    exit_with_parent,
-    steady_state,
-)
+from tools import measured_child
+from tools.measurement import add_steady_arguments, exit_on_signals, steady_state
 from tools.v11_budget import machine
 from tools.v11_budget.common import (
     add_dry_run_argument,
@@ -78,7 +76,6 @@ from tools.v11_budget.common import (
     settle_before_first,
     sizes,
 )
-from tools.v11_budget.measure import add_watermarks
 from tools.v11_budget.step import CANDIDATE
 
 LATENCY, GENERATION = "latency.jsonl", "generation.jsonl"
@@ -128,17 +125,16 @@ def check(args: argparse.Namespace) -> None:
 
 
 def run(args: argparse.Namespace) -> bool:
-    """M6 and M7 in a child process with the MPS memory limits in its environment; True when
+    """M6 and M7 in a child process (`machine.child_environment`); True when
     every setting is done, False when --max-hours stopped it. A pricing run (`PRICING`) times
     each setting once."""
     if args.pricing:
         args.timings = 1
     exit_on_signals()
-    env = machine.child_environment(args.device, args.high_watermark_ratio,
-                                    args.low_watermark_ratio)  # fmt: skip
+    env = machine.child_environment(args.device)
     given = {k: v for k, v in vars(args).items() if k != "output"}
     process = subprocess.Popen(
-        [sys.executable, "-m", __name__, str(args.output), json.dumps(given)],
+        [*measured_child.command(__name__), str(args.output), json.dumps(given)],
         stdin=subprocess.DEVNULL,  # never this process's, which a closed terminal leaves invalid
         env=env,
         start_new_session=True,
@@ -172,7 +168,7 @@ def measure(args: argparse.Namespace) -> bool:
 
     def timed(own, kind, batch, characters, knob, seed, repeats):
         """One timing of `kind` after its steady state: the `Latency` record, with the thermal
-        pressure level at its start and end in its conditions, and the steady-state record."""
+        state at its start and end in its conditions, and the steady-state record."""
 
         def call() -> None:
             own.generate(prompt, batch, characters, TEMPERATURE, knob, make_generator(seed))
@@ -191,7 +187,7 @@ def measure(args: argparse.Namespace) -> bool:
             kind, own, prompt, batch, characters, knob, temperature=TEMPERATURE, warmup=0,
             repeats=repeats, seed=seed, device=device, precision=precision,
         ))  # fmt: skip
-        result["conditions"][machine.thermal_key(device)] = {
+        result["conditions"][machine.THERMAL_KEY] = {
             "start": begun, "end": machine.thermal(device),
         }  # fmt: skip
         return result, steady
@@ -305,16 +301,14 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--generation-repeats", type=int, default=GENERATION_REPEATS,
                         help="M7's timed calls per length and batch")  # fmt: skip
     parser.add_argument("--prompt-length", type=int, default=1)
-    parser.add_argument("--device", default="mps", choices=list(DEVICES))
+    parser.add_argument("--device", default="cuda", choices=list(V1_1_DEVICES))
     parser.add_argument("--vocabulary", type=int, default=27)
     parser.add_argument("--head-width", type=int, default=HEAD_WIDTH)
-    add_watermarks(parser)
     add_steady_arguments(parser)
     add_settle_arguments(parser)
     add_dry_run_argument(parser)
 
 
 if __name__ == "__main__":
-    exit_with_parent()
     given = argparse.Namespace(output=Path(sys.argv[1]), **json.loads(sys.argv[2]))
     sys.exit(COMPLETE if measure(given) else STOPPED)

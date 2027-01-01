@@ -633,15 +633,21 @@ def test_the_pilot_has_no_test_split_and_never_loads_one(tuned, tmp_path, monkey
     with pytest.raises(TypeError, match="never the test split"):
         run("pilot", copy_of(tuned, tmp_path / "a"), data=DATA, sealed=tmp_path / "s1",
             pilot_report=tmp_path / "r1.json")  # fmt: skip
-    if not (ROOT / "data" / "text8" / text8.TEXT8_FILE).exists():
+    directory = ROOT / "data" / "text8"
+    if not (directory / text8.TEXT8_FILE).exists():
         pytest.skip("data/text8 not downloaded: the command line is checked where it is")
+    # `tune` on the data the command line reads (`--tier fast`: the fast cut of data/text8), so
+    # that the pilot's data check (`data_sha256`) holds. The module's `tuned` records come from
+    # `fast_text8_splits`, which is synthetic wherever data/text/raw is absent beside data/text8
+    # (on the pod, 2026-12-31): the pilot then refused them for their other data.
+    output = tmp_path / "b"
+    assert run("tune", output, data=text8.load_training_splits(directory, True))
 
     def refuse(*args, **kwargs):
         raise AssertionError("the pilot called the loader that returns the test split")
 
     monkeypatch.setattr(text8_common, "load_text8", refuse)
     monkeypatch.setattr(text8, "load_text8", refuse)
-    output = copy_of(tuned, tmp_path / "b")
     shutil.move(output / "results", output / "out")
     monkeypatch.chdir(ROOT)
     monkeypatch.setattr(sys, "argv", [
@@ -1615,30 +1621,6 @@ def test_the_own_score_moves_the_candidates_to_the_model_device(monkeypatch):
     generated = sampling.Generated(torch.tensor([[3, 4, 5]]), None, 0, 0)
     sampler.own_score(torch.tensor([1, 2]), generated, torch.Generator())
     assert devices == [torch.device("meta")]
-
-
-@pytest.mark.mps
-@pytest.mark.skipif(not torch.backends.mps.is_available(), reason="MPS backend not available")
-def test_c3_runs_on_mps_with_the_checkpoints_of_the_cpu(finals, tmp_path):
-    """D1: the own score moves the candidates to the model's device, so C3 runs on MPS. The
-    checkpoints are the CPU's; their records, the tuned choices and the pilot's report are
-    taken as MPS's (`moved_to`), since every stage refuses inputs of another platform."""
-    root = finals_copy(finals, tmp_path)
-    moved_to(root, {"type": "mps"})
-    assert text8_eval.execute(
-        "c3",
-        FAST,
-        FAST_EVALUATION,
-        DATA,
-        torch.device("mps"),
-        FAMILIES,
-        None,
-        paths(root),
-        pilot_report=root / "pilot" / "pilot.json",
-    )
-    records = list_records(root / "results" / "c3")
-    assert len(records) == 4 and all(r.own_score_seconds["conditions"]["device"] == "mps"
-                                     for r in records)  # fmt: skip
 
 
 def test_the_c3_judge_refuses_an_ngram_model_with_a_zero_discount_before_any_work(finals, tmp_path):

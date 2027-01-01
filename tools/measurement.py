@@ -2,45 +2,39 @@
 (`tools/text_budget.py`) and the v1.1 Stage 1 measurements (`tools/v11_budget/`).
 
 A setting runs in its own process (`run_measurement`), so that the driver memory belongs to it
-only, with the MPS memory limits of `measurement_environment`; an out-of-memory end of the
-process (`is_out_of_memory`: an out-of-memory message of PyTorch or of its CPU allocator, a kill
-by the system, or a Metal abort on a memory shortage) or a timeout is recorded as a result in
-oom.jsonl and raised as `DoesNotFit`, and any other failure stops the tool. No child outlives
-the tool: the tool turns SIGTERM and SIGHUP into SystemExit (`exit_on_signals`), so that its
-`finally` kills the child's process group, and a measured child ends itself at once when its
-parent is gone, whatever signal ended the parent, SIGKILL included (`exit_with_parent`). A
-measured child reads its standard input from /dev/null, never from the tool's: a terminal that
-went away leaves the tool's standard input invalid, and a Python started on it dies before its
-first line ("init_sys_streams: can't initialize sys standard streams"; owner, 2026-11-30). Each
-record is written whole (`append_lines`), so a kill leaves no torn line.
-`free_memory` reads the free memory and the load on macOS. These are the v1.0 functions of
-`tools/text_budget.py`, moved, with the name of a setting and the file of its records as
-parameters whose defaults are those of v1.0.
+only; an out-of-memory end of the process (`is_out_of_memory`: an out-of-memory message of PyTorch
+or of its CPU allocator, a kill by the system, or a Metal abort on a memory shortage) or a timeout
+is recorded as a result in oom.jsonl and raised as `DoesNotFit`, and any other failure stops the
+tool. No child outlives the tool: the tool turns SIGTERM and SIGHUP into SystemExit
+(`exit_on_signals`), so that its `finally` kills the child's process group, and a child started
+through `tools.measured_child` ends at once when its parent is gone, whatever signal ended the
+parent, SIGKILL included. A measured child reads its standard input from /dev/null, never from the
+tool's: a terminal that went away leaves the tool's standard input invalid, and a Python started
+on it dies before its first line ("init_sys_streams: can't initialize sys standard streams";
+owner, 2026-11-30). Each record is written whole (`append_lines`), so a kill leaves no torn line.
+These are the v1.0 functions of `tools/text_budget.py`, moved, with the name of a setting and the
+file of its records as parameters whose defaults are those of v1.0.
 
-Two parts serve the v1.1 timings only (owner, 2026-12-02; docs/method.md section 26.10):
-`thermal_pressure` reads the machine's thermal pressure level without elevated rights, and
-`steady_state` runs a setting's own workload until its time per iteration is steady (Georges,
-Buytaert & Eeckhout 2007, section 4.2), the one implementation that M1 (`tools/v11_budget/step.py`)
-and M6 and M7 (`tools/v11_budget/latency.py`) share.
+`steady_state` serves the v1.1 timings only (owner, 2026-12-02; docs/method.md section 26.10): it
+runs a setting's own workload until its time per iteration is steady (Georges, Buytaert &
+Eeckhout 2007, section 4.2), the one implementation that M1 (`tools/v11_budget/step.py`) and M6
+and M7 (`tools/v11_budget/latency.py`) share.
 """
 
-import ctypes
-import ctypes.util
 import json
 import math
 import os
-import re
 import signal
 import statistics
 import subprocess
 import sys
-import threading
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 from equipoise.runtime.files import write_atomically
+from tools.measured_child import PARENT_VARIABLE
 
 Record = dict[str, Any]
 """One measurement record."""
@@ -59,55 +53,12 @@ allocated (owner, 2026-12-03)."""
 CPU_OUT_OF_MEMORY = "can't allocate memory"
 """The text of PyTorch's CPU allocator when an allocation fails ("DefaultCPUAllocator: can't
 allocate memory")."""
-HIGH_WATERMARK_RATIO, LOW_WATERMARK_RATIO = "1.0", "0.8"
-"""The MPS memory limits of v1.0's measurements (method.md section 18.7): with the high ratio
-1.0, an allocation beyond the recommended working set raises an out of memory instead of
-swapping."""
 
 
-def measurement_environment(high_watermark_ratio: str, low_watermark_ratio: str) -> dict:
-    """The environment of a measured process: this one's, without bytecode files, with both MPS
-    watermark ratios set together and this process's PID as the child's parent
-    (`exit_with_parent`). ValueError if the low ratio exceeds the high one, which PyTorch refuses
-    only when the process first allocates on MPS."""
-    if not 0 <= float(low_watermark_ratio) <= float(high_watermark_ratio):
-        raise ValueError(
-            f"the low watermark ratio {low_watermark_ratio} must lie in [0, the high ratio "
-            f"{high_watermark_ratio}]"
-        )
-    return dict(
-        os.environ,
-        PYTHONDONTWRITEBYTECODE="1",
-        PYTORCH_MPS_HIGH_WATERMARK_RATIO=high_watermark_ratio,
-        PYTORCH_MPS_LOW_WATERMARK_RATIO=low_watermark_ratio,
-        **{PARENT_VARIABLE: str(os.getpid())},
-    )
-
-
-PARENT_POLL_SECONDS = 0.5
-"""How often a measured child looks for its parent."""
-PARENT_GONE = 70
-"""The exit code of a child that ended itself because its parent was gone."""
-PARENT_VARIABLE = "EQUIPOISE_MEASUREMENT_PARENT"
-"""The environment variable that gives a measured child its parent's PID
-(`measurement_environment`)."""
-
-
-def exit_with_parent() -> None:
-    """In a measured child: a daemon thread that ends this process at once (`os._exit`) when
-    its parent is no longer its parent, that is, when the parent is gone and the child was
-    handed to another process; so a parent ended by any signal leaves no child measuring. The
-    parent is the PID `measurement_environment` recorded, so that a parent gone while the child
-    was still importing is noticed at the first check; a child started by hand watches the
-    process that started it."""
-    parent = int(os.environ[PARENT_VARIABLE]) if PARENT_VARIABLE in os.environ else os.getppid()
-
-    def watch() -> None:
-        while os.getppid() == parent:
-            time.sleep(PARENT_POLL_SECONDS)
-        os._exit(PARENT_GONE)
-
-    threading.Thread(target=watch, daemon=True).start()
+def child_environment() -> dict[str, str]:
+    """The environment of a measured child: this process's, without bytecode files, with this
+    process's PID as the child's parent (`tools.measured_child.exit_with_parent`)."""
+    return dict(os.environ, PYTHONDONTWRITEBYTECODE="1", **{PARENT_VARIABLE: str(os.getpid())})
 
 
 def exit_on_signals() -> None:
@@ -122,17 +73,6 @@ def exit_on_signals() -> None:
     for name in (signal.SIGTERM, signal.SIGHUP):
         if signal.getsignal(name) is not signal.SIG_IGN:
             signal.signal(name, stop)
-
-
-def check_watermarks(recorded: Mapping[str, str], high: str, low: str) -> None:
-    """ValueError unless `high` and `low` are the ratios `recorded` (memory.json) holds: a
-    resumed measurement keeps the memory limits it started with."""
-    found = (recorded["high_watermark_ratio"], recorded["low_watermark_ratio"])
-    if found != (high, low):
-        raise ValueError(
-            f"memory.json records the watermark ratios {found[0]} / {found[1]}, not {high} / "
-            f"{low}: resume with the ratios the measurement started with"
-        )
 
 
 def read_lines(path: Path) -> list[Record]:
@@ -177,24 +117,6 @@ def log(out: Path, message: str) -> None:
     print(line, flush=True)
     with open(out / "timing.log", "a") as handle:
         handle.write(line + "\n")
-
-
-def free_memory() -> dict[str, Any]:
-    """Free memory from `memory_pressure` and `sysctl` (macOS), with the date and the load."""
-    pressure = subprocess.run(["memory_pressure"], capture_output=True, text=True).stdout
-    percent = int(re.search(r"free percentage: (\d+)%", pressure).group(1))
-    total = int(
-        subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True).stdout
-    )
-    load = subprocess.run(["sysctl", "-n", "vm.loadavg"], capture_output=True, text=True).stdout
-    total_gib = total / 2**30
-    return {
-        "date": time.strftime("%Y-%m-%d"),
-        "free_percent": percent,
-        "total_gib": total_gib,
-        "free_gib": percent / 100 * total_gib,
-        "loadavg": load.strip(),
-    }
 
 
 def is_out_of_memory(returncode: int, stderr: str) -> bool:
@@ -312,95 +234,6 @@ def run_measurement(
     append_lines(out / records, [record])
     log(out, f"done {name}")
     return record
-
-
-THERMAL_PRESSURE_KEY = "com.apple.system.thermalpressurelevel"
-"""The notify(3) name under which macOS publishes its thermal pressure level: the value of
-libSystem's `kOSThermalNotificationPressureLevelName` (declared in the SDK's
-libkern/OSThermalNotification.h, macOS 10.10 on). Checked against that exported symbol at every
-read; Bazel reads the same key (src/main/native/darwin/system_thermal_monitor_jni.cc)."""
-THERMAL_PRESSURE_LEVELS = ("nominal", "moderate", "heavy", "trapping", "sleeping")
-"""The macOS thermal pressure levels 0 to 4 (`OSThermalPressureLevel` of
-OSThermalNotification.h: kOSThermalPressureLevelNominal = 0, Moderate, Heavy, Trapping,
-Sleeping). Foundation's ProcessInfo.thermalState is not used: it maps both moderate and heavy to
-"fair", and the observed slowdown of M1 came with heavy (owner, 2026-12-02)."""
-NOTIFY_STATUS_OK = 0
-"""The success status of notify(3) (notify.h)."""
-
-
-def thermal_level_name(level: int) -> str:
-    """The name of a thermal pressure level (THERMAL_PRESSURE_LEVELS); ValueError outside 0 to 4."""
-    if not 0 <= level < len(THERMAL_PRESSURE_LEVELS):
-        raise ValueError(
-            f"thermal pressure level {level} outside 0 to {len(THERMAL_PRESSURE_LEVELS) - 1} "
-            "(OSThermalNotification.h)"
-        )
-    return THERMAL_PRESSURE_LEVELS[level]
-
-
-def thermal_reading(level: int | None, reason: str | None = None) -> Record:
-    """One reading of the thermal pressure level: the level and its name, or null for both with
-    the reason it could not be read."""
-    if level is None:
-        if not reason:
-            raise ValueError("a thermal level that could not be read needs its reason")
-        return {"level": None, "name": None, "reason": reason}
-    return {"level": level, "name": thermal_level_name(level), "reason": None}
-
-
-class ThermalUnreadable(Exception):
-    """The thermal pressure level cannot be read here; the message says why."""
-
-
-def read_thermal_state() -> int:
-    """The state of the Darwin notification THERMAL_PRESSURE_KEY, read without elevated rights
-    from libSystem through ctypes: `notify_register_check`, `notify_get_state`, then
-    `notify_cancel`. The key is first checked against the one libSystem exports
-    (`kOSThermalNotificationPressureLevelName`). ThermalUnreadable where it cannot be read: not
-    macOS, no libSystem, another key, or a notify(3) error."""
-    if sys.platform != "darwin":
-        raise ThermalUnreadable(f"not macOS ({sys.platform}): no Darwin notify(3) state")
-    path = ctypes.util.find_library("System")
-    if path is None:
-        raise ThermalUnreadable("libSystem not found")
-    system = ctypes.CDLL(path)
-    try:
-        name = ctypes.c_char_p.in_dll(system, "kOSThermalNotificationPressureLevelName").value
-    except ValueError as error:
-        raise ThermalUnreadable(f"kOSThermalNotificationPressureLevelName: {error}") from None
-    if name != THERMAL_PRESSURE_KEY.encode():
-        raise ThermalUnreadable(f"libSystem names the key {name!r}, not {THERMAL_PRESSURE_KEY!r}")
-    system.notify_register_check.argtypes = [ctypes.c_char_p, ctypes.POINTER(ctypes.c_int)]
-    system.notify_register_check.restype = ctypes.c_uint32
-    system.notify_get_state.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_uint64)]
-    system.notify_get_state.restype = ctypes.c_uint32
-    system.notify_cancel.argtypes = [ctypes.c_int]
-    system.notify_cancel.restype = ctypes.c_uint32
-    token, state = ctypes.c_int(0), ctypes.c_uint64(0)
-    status = system.notify_register_check(name, ctypes.byref(token))
-    if status != NOTIFY_STATUS_OK:
-        raise ThermalUnreadable(f"notify_register_check returned status {status}")
-    try:
-        status = system.notify_get_state(token, ctypes.byref(state))
-    finally:
-        system.notify_cancel(token)
-    if status != NOTIFY_STATUS_OK:
-        raise ThermalUnreadable(f"notify_get_state returned status {status}")
-    return state.value
-
-
-def thermal_pressure(read: Callable[[], int] | None = None) -> Record:
-    """The machine's thermal pressure level now (`thermal_reading`), read by `read` (by default
-    `read_thermal_state`). Where it cannot be read, or reads outside 0 to 4, the level is null
-    with the reason; never a default value."""
-    read = read_thermal_state if read is None else read
-    try:
-        level = read()
-    except ThermalUnreadable as error:
-        return thermal_reading(None, str(error))
-    if not 0 <= level < len(THERMAL_PRESSURE_LEVELS):
-        return thermal_reading(None, f"level {level} outside 0 to 4 (OSThermalNotification.h)")
-    return thermal_reading(level)
 
 
 STEADY_WINDOW, STEADY_THRESHOLD, STEADY_LIMIT = 10, 0.02, 30

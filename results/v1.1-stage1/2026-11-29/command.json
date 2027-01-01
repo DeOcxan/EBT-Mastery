@@ -280,6 +280,126 @@
    },
    "started": "2026-12-03T22:18:38-0300",
    "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "discard",
+    "results/v1.1-stage1/2026-11-29",
+    "--subcommands",
+    "flops",
+    "--reason",
+    "made by code changed on 2026-12-31 (the Linux port)",
+    "--moved-to",
+    "flops-2026-12-31-linux"
+   ],
+   "code_fingerprint": "a8bde830832e9050f38b5c2b97ed782c7cbf1d8e24de8d8a41cf051fd7f70bfc",
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2026-12-31T20:14:18-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "discard",
+    "results/v1.1-stage1/2026-11-29",
+    "--subcommands",
+    "metric-choice",
+    "--reason",
+    "made by code changed on 2026-12-31 (the Linux port)",
+    "--moved-to",
+    "metric-choice-2026-12-31-linux"
+   ],
+   "code_fingerprint": "a8bde830832e9050f38b5c2b97ed782c7cbf1d8e24de8d8a41cf051fd7f70bfc",
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2026-12-31T20:14:21-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "discard",
+    "results/v1.1-stage1/2026-11-29",
+    "--subcommands",
+    "flops",
+    "--reason",
+    "made by code changed on 2027-01-01 (the Linux port)",
+    "--moved-to",
+    "flops-2027-01-01-linux"
+   ],
+   "code_fingerprint": "b6de3d5fdfcbe6a20fb4acf285773a78d338c71f9ca92bc0df0c81709dfb1f48",
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2027-01-01T01:09:04-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "discard",
+    "results/v1.1-stage1/2026-11-29",
+    "--subcommands",
+    "metric-choice",
+    "--reason",
+    "made by code changed on 2027-01-01 (the Linux port)",
+    "--moved-to",
+    "metric-choice-2027-01-01-linux"
+   ],
+   "code_fingerprint": "b6de3d5fdfcbe6a20fb4acf285773a78d338c71f9ca92bc0df0c81709dfb1f48",
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2027-01-01T01:09:06-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "discard",
+    "results/v1.1-stage1/2026-11-29",
+    "--subcommands",
+    "flops",
+    "--reason",
+    "made by code changed on 2027-01-01 (the Linux port)",
+    "--moved-to",
+    "flops-2027-01-01-linux-2"
+   ],
+   "code_fingerprint": "3fcf860fdcc8e001c00cab0aa37a36390e535b7eb4ab5bdf54f3d2185e75667e",
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2027-01-01T13:12:16-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "discard",
+    "results/v1.1-stage1/2026-11-29",
+    "--subcommands",
+    "metric-choice",
+    "--reason",
+    "made by code changed on 2027-01-01 (the Linux port)",
+    "--moved-to",
+    "metric-choice-2027-01-01-linux-2"
+   ],
+   "code_fingerprint": "3fcf860fdcc8e001c00cab0aa37a36390e535b7eb4ab5bdf54f3d2185e75667e",
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2027-01-01T13:12:21-0300",
+   "version": "0.2.0.dev0"
   }
  ],
  "flops": [
@@ -422,12 +542,69 @@
     "results/v1.1-stage1/2026-11-29"
    ],
    "code_fingerprint": "c55478138003c0333ddc1dcc32aad0302600a119b51d85e46c8b5f71dd3ac3f7",
+   "discarded": {
+    "by": "2026-12-31T20:14:18-0300",
+    "moved_to": "outside the repository, folder flops-2026-12-31-linux",
+    "reason": "made by code changed on 2026-12-31 (the Linux port)"
+   },
    "platform": {
     "device_type": "cpu",
     "gpu": null,
     "torch": "2.15.0"
    },
    "started": "2026-12-03T22:18:42-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "flops",
+    "results/v1.1-stage1/2026-11-29"
+   ],
+   "code_fingerprint": "89fd23c051adf70473f5eeaeb0a37730da45a2fcf15866ad9ca91da295b30b12",
+   "discarded": {
+    "by": "2027-01-01T01:09:04-0300",
+    "moved_to": "outside the repository, folder flops-2027-01-01-linux",
+    "reason": "made by code changed on 2027-01-01 (the Linux port)"
+   },
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2026-12-31T20:14:24-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "flops",
+    "results/v1.1-stage1/2026-11-29"
+   ],
+   "code_fingerprint": "973bb265823140e761fe30e9b36bdb1b0d9ae09dc588d8e65cbeb9f2727a3017",
+   "discarded": {
+    "by": "2027-01-01T13:12:16-0300",
+    "moved_to": "outside the repository, folder flops-2027-01-01-linux-2",
+    "reason": "made by code changed on 2027-01-01 (the Linux port)"
+   },
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2027-01-01T01:09:08-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "flops",
+    "results/v1.1-stage1/2026-11-29"
+   ],
+   "code_fingerprint": "a2e7982ec26d4dc39708e1bd67deb681679029cbc3fcaeb414c16e8e6c9d87cf",
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2027-01-01T13:12:26-0300",
    "version": "0.2.0.dev0"
   }
  ],
@@ -655,12 +832,75 @@
     "4"
    ],
    "code_fingerprint": "7f85d76bb17cc2ae7e207828774e609b2096af3e8723c98cd826a372e9e339fa",
+   "discarded": {
+    "by": "2026-12-31T20:14:21-0300",
+    "moved_to": "outside the repository, folder metric-choice-2026-12-31-linux",
+    "reason": "made by code changed on 2026-12-31 (the Linux port)"
+   },
    "platform": {
     "device_type": "cpu",
     "gpu": null,
     "torch": "2.15.0"
    },
    "started": "2026-12-03T22:20:01-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "metric-choice",
+    "results/v1.1-stage1/2026-11-29",
+    "--max-hours",
+    "4"
+   ],
+   "code_fingerprint": "0b999218f48bad369cd783494beddf59292e4c8e4f62b2c085eee47d674a4bed",
+   "discarded": {
+    "by": "2027-01-01T01:09:06-0300",
+    "moved_to": "outside the repository, folder metric-choice-2027-01-01-linux",
+    "reason": "made by code changed on 2027-01-01 (the Linux port)"
+   },
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2026-12-31T20:21:18-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "metric-choice",
+    "results/v1.1-stage1/2026-11-29",
+    "--max-hours",
+    "4"
+   ],
+   "code_fingerprint": "4e0eb0a6283cd2260a0690a54c858a847d1c2e00e24e2f6a817741e70f7e70ca",
+   "discarded": {
+    "by": "2027-01-01T13:12:21-0300",
+    "moved_to": "outside the repository, folder metric-choice-2027-01-01-linux-2",
+    "reason": "made by code changed on 2027-01-01 (the Linux port)"
+   },
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2027-01-01T01:20:23-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "metric-choice",
+    "results/v1.1-stage1/2026-11-29",
+    "--max-hours",
+    "4"
+   ],
+   "code_fingerprint": "a89e69e3ef172b8099c45251a09aee5f4cd56d646607a39b839c95b6de84bd1a",
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2027-01-01T13:21:22-0300",
    "version": "0.2.0.dev0"
   }
  ]

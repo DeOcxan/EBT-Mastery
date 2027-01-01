@@ -212,15 +212,17 @@ Every test states its own tolerance; these are the rules behind them.
   gradients against float64) are far below the seed-to-seed spread of the reported metrics. The
   confidence intervals in the result tables show that spread. It is expected to bound the difference
   between the mean of a rerun and the committed mean; this was not tested.
-- Resumed v1.1 runs on MPS (method.md section 23.4): a resumed run is not bit-identical to the
-  uninterrupted one on MPS. Measured on 26 November 2026 on a run of 16 optimizer steps of a small
+- Resumed v1.1 runs (method.md section 23.4): bit-identical to the uninterrupted run on the CPU,
+  and required to be on CUDA, the one platform of v1.1 (`tests/test_engine.py`, the CUDA suite).
+  History, from when v1.1 was planned on MPS: there a resumed run was not bit-identical to the
+  uninterrupted one. Measured on 26 November 2026 on a run of 16 optimizer steps of a small
   text EBT in float32 (`tests/test_engine.py`, the model of its CPU tests), over 20 resumes at 4
   stop points (largest absolute weight 2.63; the largest absolute weight difference of a resumed
   run against the uninterrupted one: median over the 20 resumes 7.7e-6, maximum 1.32e-5; two
-  uninterrupted runs: maximum 8.5e-6), the differences are of the same order as the
-  run-to-run spread of MPS. The test `test_a_resumed_mps_run_stays_within_the_measured_tolerance`
-  allows 6e-5, the largest measured difference times 4, rounded up. On the CPU the resumed run is
-  bit-identical.
+  uninterrupted runs: maximum 8.5e-6), the differences were of the same order as the
+  run-to-run spread of MPS. A test allowed 6e-5, the largest measured difference times 4, rounded
+  up; it was removed on 1 January 2027, since v1.1 no longer runs on MPS and no v1.0 experiment
+  uses the engine.
 - CUDA (v1.1, method.md section 26.12): deterministic algorithms, cuDNN's benchmark off and its
   deterministic mode on [S3], and CUBLAS_WORKSPACE_CONFIG=:4096:8, which "will allow for
   deterministic behavior even with multiple concurrent streams sharing a single cuBLAS handle"
@@ -229,7 +231,9 @@ Every test states its own tolerance; these are the rules behind them.
   implementation raises instead of running nondeterministically. cuBLAS gives "the same bit-wise
   results at every run when executed on GPUs with the same architecture and the same number of
   SMs" [S8], so exactness is claimed only on one GPU type, with its compute capability and SM
-  count, one torch, CUDA and cuDNN version and one driver, all recorded; the tests marked
+  count, and one torch, CUDA and cuDNN version, all recorded and compared; the driver version
+  and the GPU's UUID are recorded, never required equal (owner, 2026-12-03; method.md section
+  26.12); the tests marked
   `cuda` repeat a short training run and compare it bitwise. Every v1.1 run and timing is made
   on one GPU type, never mixed with MPS or CPU results, by the limit quoted above [S3].
 - Result files record the torch version, the Python version and the platform

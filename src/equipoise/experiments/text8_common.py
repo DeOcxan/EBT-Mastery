@@ -30,7 +30,7 @@ from equipoise.experiments.records_v11 import (
 )
 from equipoise.experiments.seeds_v11 import STAGE_RANGES, require_range
 from equipoise.results import read_json
-from equipoise.runtime.device import DEVICES, platform_differences
+from equipoise.runtime.device import platform_differences
 from equipoise.tasks.text8 import (
     TEXT8_FILE,
     Text8Data,
@@ -220,7 +220,7 @@ def read_choices(
 
 def parser(name: str, description: str, stages: Sequence[str]) -> argparse.ArgumentParser:
     """The command line of an entry module: the shared options, its stages and --max-hours."""
-    built = cli.experiment_parser(name, description, [str(f) for f in Family], DEVICES)
+    built = cli.experiment_parser(name, description, [str(f) for f in Family], cli.V1_1_DEVICES)
     cli.add_stage(built, stages, default=None)
     cli.add_max_hours(built)
     built.add_argument(

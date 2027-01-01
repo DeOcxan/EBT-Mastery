@@ -4,8 +4,8 @@ CUDA run (`device.device_settings`) and the conditions of a timing on CUDA (meth
 temperature, the SM clock and the clocks event reasons (thermal slowdown among them).
 
 nvidia-ml-py is the optional extra `cuda` and is imported only when a reading is made, so that the
-package runs without it on the CPU and on MPS. NVML creates no CUDA context, so a process that
-must leave the GPU's memory to its children (`tools.v11_budget.measure`) can read it. A reading
+package runs without it on the CPU (and v1.0 on MPS). NVML creates no CUDA context, so a process
+that must leave the GPU's memory to its children (`tools.v11_budget.measure`) can read it. A reading
 that cannot be made is null with its reason, never a default value: a whole reading when NVML
 cannot be read (`NvmlUnavailable`, in `reason`), one field when that field cannot
 (`read_fields`, in `unread`).
@@ -97,6 +97,11 @@ def read_fields(nvml: Any, reads: dict[str, Callable[[], Any]]) -> Record:
 def unavailable(fields: tuple[str, ...], error: NvmlUnavailable) -> Record:
     """A reading of `fields` where NVML cannot be read at all: every field null, the reason."""
     return {**dict.fromkeys(fields), "unread": {}, "reason": str(error)}
+
+
+def not_on(fields: tuple[str, ...], device: Any) -> Record:
+    """A reading of `fields` on a device that is no NVIDIA GPU: every field null, the reason."""
+    return unavailable(fields, NvmlUnavailable(f"read on CUDA only, not on {device}"))
 
 
 def text(value: Any) -> str:
@@ -220,9 +225,16 @@ def thermal(cuda_index: int = 0, module: Callable[[], Any] = load) -> Record:
         return unavailable(THERMAL_FIELDS, error)
 
 
+MEMORY_FIELDS = ("total_bytes", "free_bytes", "used_bytes")
+
+
 def memory(cuda_index: int = 0, module: Callable[[], Any] = load) -> Record:
-    """The GPU's total, free and used memory now (bytes), or null figures with the reason."""
-    fields = ("total_bytes", "free_bytes", "used_bytes")
+    """The GPU's total, free and used memory now (bytes; `nvmlDeviceGetMemoryInfo`, "Retrieves the
+    amount of used, free, reserved and total memory available on the device, in bytes"), or null
+    figures with the reason. The free memory is nvmlMemory_t's `free`, "Unallocated device memory
+    (in bytes)"; `used` is the "Sum of Reserved and Allocated device memory (in bytes)" (NVML API
+    Reference). `runtime.memory.free_memory` is the one place that reads it for a record."""
+    fields = MEMORY_FIELDS
     try:
         with session(module) as nvml:
             info = nvml.nvmlDeviceGetMemoryInfo(handle(nvml, cuda_index))

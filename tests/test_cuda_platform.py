@@ -31,51 +31,60 @@ MPS_READING = {"level": 2, "name": "heavy", "reason": None}
 # The machine a timing runs on
 
 
-def test_cuda_and_mps_read_their_own_thermal_state(monkeypatch):
+def test_cuda_reads_nvmls_thermal_state_and_the_cpu_null_with_its_reason(monkeypatch):
+    """v1.1 is timed on CUDA only (owner, 2026-12-31): the thermal state is NVML's, under one key;
+    on the CPU its fields are null with the reason. Before, the CPU and MPS read the macOS thermal
+    pressure level, under another key."""
     monkeypatch.setattr(machine.nvml, "thermal", lambda index: {**GPU_READING, "index": index})
-    monkeypatch.setattr(machine, "thermal_pressure", lambda: MPS_READING)
-    assert machine.thermal("cuda:1")["index"] == 1 and machine.thermal_key("cuda") == "gpu_thermal"
-    assert (
-        machine.thermal("mps") == MPS_READING and machine.thermal_key("mps") == "thermal_pressure"
-    )
-    assert machine.thermal_key("cpu") == "thermal_pressure"
+    assert machine.thermal("cuda:1")["index"] == 1
+    assert machine.THERMAL_KEY == "gpu_thermal"
+    cpu = machine.thermal("cpu")
+    assert set(cpu) == schema.GPU_READING and cpu["temperature_celsius"] is None
+    assert cpu["reason"] == "read on CUDA only, not on cpu"
+    assert not hasattr(machine, "thermal_pressure")
     assert (
         machine.thermal_label({**GPU_READING, "thermal_slowdown": True, "throttled": True})
         == "64 °C thermal slowdown"
     )
     assert machine.thermal_label({**GPU_READING, "throttled": True}) == "64 °C throttled"
-    assert machine.thermal_label(MPS_READING) == "heavy"
+    assert machine.thermal_label(cpu) == "unknown"
 
 
 def test_a_cuda_child_gets_the_cublas_workspace_and_no_mps_limit(monkeypatch):
     monkeypatch.delenv(CUBLAS_WORKSPACE_VARIABLE, raising=False)
-    env = machine.child_environment("cuda", "1.0", "0.8")
+    env = machine.child_environment("cuda")
     assert env[CUBLAS_WORKSPACE_VARIABLE] == CUBLAS_WORKSPACE and PARENT_VARIABLE in env
     assert "PYTORCH_MPS_HIGH_WATERMARK_RATIO" not in env
-    assert (
-        machine.child_environment("mps", "1.0", "0.8")["PYTORCH_MPS_HIGH_WATERMARK_RATIO"] == "1.0"
-    )
+    assert CUBLAS_WORKSPACE_VARIABLE not in machine.child_environment("cpu")
     monkeypatch.setenv(CUBLAS_WORKSPACE_VARIABLE, ":16:8")
     with pytest.raises(ValueError, match=":16:8"):
-        machine.child_environment("cuda", "1.0", "0.8")
+        machine.child_environment("cuda")
 
 
-def test_memory_json_of_cuda_holds_the_gpu_memory_and_is_never_resumed_on_mps(
+def test_memory_json_holds_the_one_free_memory_and_is_never_resumed_on_another_device(
     monkeypatch, tmp_path
 ):
-    monkeypatch.setattr(machine.nvml, "memory", lambda index: {"total_bytes": 24, "reason": None})
-    record = machine.memory_record("cuda", 1800.0, "1.0", "0.8")
-    assert record["device"] == "cuda" and record["gpu_memory"]["total_bytes"] == 24
-    assert set(record) in schema.ALTERNATIVES["memory.json"]
+    """memory.json's memory is `runtime.memory.free_memory`, the definition the conditions of
+    every timing use too (owner, 2026-12-31): NVML's on CUDA, null with the reason on the CPU."""
+    from equipoise.metrics import latency
+    from equipoise.runtime import memory
+
+    found = {"total_bytes": 24, "free_bytes": 20, "used_bytes": 4, "unread": {}, "reason": None}
+    monkeypatch.setattr(memory.nvml, "memory", lambda index: {**found, "index": index})
+    record = machine.memory_record("cuda:1", 1800.0)
+    assert record["device"] == "cuda" and record["gpu_memory"]["free_bytes"] == 20
+    assert record["gpu_memory"]["index"] == 1
+    assert machine.free_memory is memory.free_memory is latency.free_memory
     (tmp_path / "memory.json").write_text(json.dumps(record))
     assert schema.problems(tmp_path) == []
-    machine.check_resume(record, "cuda", "1.0", "0.8")
-    with pytest.raises(ValueError, match="resume it with --device cuda"):
-        machine.check_resume(record, "mps", "1.0", "0.8")
-    mps = {"high_watermark_ratio": "1.0", "low_watermark_ratio": "0.8"}
-    with pytest.raises(ValueError, match="its own directory"):
-        machine.check_resume(mps, "cuda", "1.0", "0.8")
-    machine.check_resume(mps, "mps", "1.0", "0.8")
+    machine.check_resume(record, "cuda")
+    with pytest.raises(ValueError, match="on 'cuda', not 'cpu'"):
+        machine.check_resume(record, "cpu")
+    old_mac = {"high_watermark_ratio": "1.0", "low_watermark_ratio": "0.8", "free_percent": 60}
+    with pytest.raises(ValueError, match="on None, not 'cuda'"):
+        machine.check_resume(old_mac, "cuda")
+    (tmp_path / "memory.json").write_text(json.dumps(old_mac))
+    assert len(schema.problems(tmp_path)) == 1
 
 
 # The schema of CUDA records, and the comparison of two M1 runs
@@ -91,7 +100,7 @@ def hardware_line(key, thermal_key, reading, median=1.0):
     return line
 
 
-def test_the_schema_takes_cuda_timings_and_refuses_two_platforms_in_one_directory(tmp_path):
+def test_the_schema_takes_cuda_timings_and_refuses_the_macos_thermal_level(tmp_path):
     path = tmp_path / "hardware.jsonl"
     path.write_text(json.dumps(hardware_line("a", "gpu_thermal", GPU_READING)) + "\n")
     assert schema.problems(tmp_path) == []
@@ -99,13 +108,8 @@ def test_the_schema_takes_cuda_timings_and_refuses_two_platforms_in_one_director
     both["conditions"]["thermal_pressure"] = {"start": MPS_READING, "end": MPS_READING}
     path.write_text(json.dumps(both) + "\n")
     assert "thermal level of other fields" in schema.problems(tmp_path)[0]
-    lines = [hardware_line("a", "gpu_thermal", GPU_READING),
-             hardware_line("b", "thermal_pressure", MPS_READING)]  # fmt: skip
-    path.write_text("".join(json.dumps(line) + "\n" for line in lines))
-    assert schema.problems(tmp_path) == [
-        f"{tmp_path}: timings of more than one platform (['gpu_thermal', 'thermal_pressure']); "
-        "results are not guaranteed reproducible across platforms"
-    ]
+    path.write_text(json.dumps(hardware_line("b", "thermal_pressure", MPS_READING)) + "\n")
+    assert "thermal level of other fields" in schema.problems(tmp_path)[0]
     broken = hardware_line("a", "gpu_thermal", {**GPU_READING, "extra": 1})
     path.write_text(json.dumps(broken) + "\n")
     assert len(schema.problems(tmp_path)) == 1
@@ -116,12 +120,31 @@ def test_the_schema_takes_cuda_timings_and_refuses_two_platforms_in_one_director
     assert len(schema.problems(tmp_path)) == 1
 
 
+def test_the_schema_refuses_a_directory_mixing_timings_of_two_device_types(tmp_path):
+    """Every timing carries its device's settings (`conditions.device_settings`); a directory
+    whose timings ran on two device types, the CPU and CUDA here, is refused. Before, the check
+    compared the thermal keys, one since 2026-12-31, so it could no longer fire."""
+    lines = []
+    for key, kind in (("a", "cuda"), ("b", "cpu")):
+        line = hardware_line(key, "gpu_thermal", GPU_READING)
+        line["conditions"]["device_settings"] = {"type": kind}
+        lines.append(line)
+    path = tmp_path / "hardware.jsonl"
+    path.write_text(json.dumps(lines[0]) + "\n")
+    assert schema.problems(tmp_path) == []
+    path.write_text("".join(json.dumps(line) + "\n" for line in lines))
+    assert schema.problems(tmp_path) == [
+        f"{tmp_path}: timings of more than one device type (['cpu', 'cuda']); results are not "
+        "guaranteed reproducible across platforms"
+    ]
+
+
 def test_compare_shows_the_gpu_temperatures_and_a_thermal_slowdown():
     hot = {**GPU_READING, "temperature_celsius": 83, "thermal_slowdown": True}
     record = {"conditions": {"gpu_thermal": {"start": GPU_READING, "end": hot}}}
     assert compare.thermal(record) == "64→83! °C"
     assert compare.thermal({"conditions": {"thermal_pressure": {
-        "start": MPS_READING, "end": MPS_READING}}}) == "2→2"  # fmt: skip
+        "start": MPS_READING, "end": MPS_READING}}}) is None  # fmt: skip
 
 
 # M1b on a pod
@@ -204,9 +227,7 @@ class FakeGpus:
 def test_the_gpu_energy_is_the_counters_difference_or_null_without_the_counter():
     gpu = energy.GpuEnergy(0, lambda: FakeGpus(), lambda: 1)
     record = gpu.end(gpu.begin())
-    assert record == {"cpu_mj": None, "gpu_mj": 4_500, "ane_mj": None, "dram_mj": None,
-                      "reason": None}  # fmt: skip
-    assert energy.chip_total(record) == 4_500
+    assert record == {"gpu_mj": 4_500, "reason": None}
     without = energy.GpuEnergy(0, lambda: FakeGpus(supported=False), lambda: 1)
     record = without.end(without.begin())
     assert record["gpu_mj"] is None and "instantaneous power is not used" in record["reason"]
@@ -220,24 +241,19 @@ def test_the_gpu_energy_is_the_counters_difference_or_null_without_the_counter()
     assert two.gpus is None and "CUDA_DEVICE_ORDER is not PCI_BUS_ID" in two.reason
 
 
-def test_the_energy_check_on_cuda_needs_no_system_reading():
-    """The checks that need the system's input energy are "not applicable on this platform";
-    the GPU's load above idle is checked alone, from the counter."""
-    assert energy_check.phase_system([energy.no_system_reading()] * 3)["reason"] == (
-        energy.NOT_APPLICABLE
-    )
-    phases = {
-        p: {"system": {"mean_power_mw": None}, "chip": {"chip_mw": c, "gpu_mw": c}}
-        for p, c in (("idle_before", 20.0), ("load", 300_000.0), ("idle_after", 25.0))
-    }
-    found = energy_check.checks(phases, [], "cuda")
+def test_the_energy_check_on_cuda_has_no_system_reading_nor_its_checks():
+    """The GPU's load above idle is checked alone, from the counter; the checks of the Mac's
+    system power (the I/O registry, a battery) are gone with it (owner, 2026-12-31)."""
+    phases = {p: {"gpu_mw": c} for p, c in (("idle_before", 20.0), ("load", 300_000.0),
+                                             ("idle_after", 25.0))}  # fmt: skip
+    found = energy_check.checks(phases, None)
+    assert set(found) == {"load_above_idle", "counter_consistent"}
     assert found["load_above_idle"]["passed"] is True
     assert found["load_above_idle"]["gpu_idle_mw"] == pytest.approx(22.5)
-    for name in ("idle_agreement", "system_covers_chip", "no_battery_window"):
-        assert found[name]["passed"] is None
-        assert found[name]["reason"].startswith("not applicable on this platform")
-    phases["load"]["chip"]["gpu_mw"] = None
-    assert energy_check.checks(phases, [], "cuda")["load_above_idle"]["passed"] is False
+    for gone in ("NOT_APPLICABLE", "no_system_reading", "ChipEnergy", "read_battery"):
+        assert not hasattr(energy, gone)
+    phases["load"]["gpu_mw"] = None
+    assert energy_check.checks(phases, None)["load_above_idle"]["passed"] is False
 
 
 def polls(power_mw: float, counter_rate: float, seconds: float, step: float, period: float):
@@ -265,17 +281,15 @@ def test_the_counter_is_judged_against_the_integrated_power_with_nvml_accuracy()
     assert not high["counter_consistent"] and high["ratio"] == pytest.approx(1.1, abs=0.01)
     assert high["update_period_seconds"] is None
     assert not energy.counter_check([], [])["counter_consistent"]
-    phases = {
-        p: {"system": {"mean_power_mw": None}, "chip": {"chip_mw": c, "gpu_mw": c}}
-        for p, c in (("idle_before", 20.0), ("load", 300_000.0), ("idle_after", 25.0))
-    }
-    found = energy_check.checks(phases, [], "cuda", high)
+    phases = {p: {"gpu_mw": c} for p, c in (("idle_before", 20.0), ("load", 300_000.0),
+                                             ("idle_after", 25.0))}  # fmt: skip
+    found = energy_check.checks(phases, high)
     assert found["counter_consistent"]["passed"] is False
     assert energy_check.verdict(found) == "failed"
-    found = energy_check.checks(phases, [], "cuda", agreeing)
+    found = energy_check.checks(phases, agreeing)
     assert found["counter_consistent"]["passed"] is True
     assert energy_check.verdict(found) == "passed"
-    assert energy_check.checks(phases, [], "cuda")["counter_consistent"]["passed"] is False
+    assert energy_check.checks(phases, None)["counter_consistent"]["passed"] is False
 
 
 def test_the_counter_check_polls_fast_first_then_at_the_power_interval_until_stopped():
@@ -366,17 +380,14 @@ def test_the_energy_check_refuses_to_start_when_zeus_would_read_through_its_daem
 def test_a_cuda_recorder_records_the_gpu_window_and_the_gpu_thermal_state():
     ticks = iter(range(100))
     recorder = energy_check.Recorder(
-        1.0, chip=energy.GpuEnergy(0, lambda: FakeGpus(), lambda: 1),
-        battery=energy.no_system_reading,
-        thermal=lambda: GPU_READING, clock=lambda: float(next(ticks)), sleep=lambda s: None,
-        thermal_key="gpu_thermal",
+        1.0, energy.GpuEnergy(0, lambda: FakeGpus(), lambda: 1), lambda: GPU_READING,
+        clock=lambda: float(next(ticks)), sleep=lambda s: None,
     )  # fmt: skip
     runs = iter([True, False])
     recorder.phase("idle_before", lambda: next(runs))
     (interval,) = recorder.intervals
-    assert interval["chip"]["gpu_mj"] == 4_500 and interval["gpu_thermal"] == GPU_READING
-    assert interval["system"]["reason"] == energy.NOT_APPLICABLE
-    assert interval["battery_moved"] is None
+    assert interval["gpu"]["gpu_mj"] == 4_500 and interval["gpu_thermal"] == GPU_READING
+    assert set(interval) == {"index", "phase", "start_seconds", "seconds", "gpu", "gpu_thermal"}
 
 
 # The devices of the experiments
@@ -390,14 +401,21 @@ def test_v1_0_stays_on_the_cpu_and_mps_and_v1_1_takes_cuda():
     from equipoise.experiments import text8_common
 
     parser = text8_common.parser("text8_lm", "v1.1", ["tune"])
-    assert "cuda" in next(a for a in parser._actions if a.dest == "device").choices
+    assert next(a for a in parser._actions if a.dest == "device").choices == ["cpu", "cuda"]
     with pytest.raises(ValueError, match="outside"):
         cli.experiment_parser("x", "y", devices=("tpu",))
 
 
-def test_every_stage_1_timing_subcommand_takes_cuda():
+def test_every_stage_1_timing_subcommand_takes_cuda_by_default_and_never_mps():
+    """v1.1 runs on CUDA only (owner, 2026-12-31): each timing subcommand defaults to CUDA, takes
+    the CPU for the tests and refuses MPS, as the v1.1 text8 experiments do. Before, each
+    defaulted to MPS and took it."""
     for argv in (["measure", "out"], ["latency", "out"], ["energy-check", "out"]):
-        assert v11_main_parse([*argv, "--device", "cuda"]).device == "cuda"
+        assert v11_main_parse(argv).device == "cuda"
+        assert v11_main_parse([*argv, "--device", "cpu"]).device == "cpu"
+        with pytest.raises(SystemExit):
+            v11_main_parse([*argv, "--device", "mps"])
+        assert not hasattr(v11_main_parse(argv), "high_watermark_ratio")
 
 
 # A Stage 1 directory never mixes two codes or two platforms (owner, 2026-12-03)

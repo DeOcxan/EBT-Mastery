@@ -5,6 +5,7 @@ reported available, so that they run on any machine; `tests/test_cuda.py` checks
 import ast
 import json
 import os
+import platform
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -20,13 +21,37 @@ from equipoise.runtime.device import (
     configured,
     cuda_settings,
     device_settings,
+    host_cpu,
 )
 from support import EXPECTED_SETTINGS, unconfigure
 
 
 def test_cpu_is_selected():
     assert select_device("cpu") == torch.device("cpu")
-    assert device_settings(torch.device("cpu")) == {"type": "cpu"}
+    assert device_settings(torch.device("cpu")) == {"type": "cpu", "host_cpu": host_cpu()}
+
+
+def test_every_device_record_holds_the_hosts_cpu_model_and_core_count(tmp_path, monkeypatch):
+    """The host's CPU (owner, 2026-12-31: on small models the step time can depend on it) is
+    recorded with every device, read from /proc/cpuinfo's "model name" where Linux has it (as
+    lscpu(1) reads it, proc_cpuinfo(5)), and never compared: it is not in the platform identity.
+    Before, no record held it."""
+    cpuinfo = tmp_path / "cpuinfo"
+    cpuinfo.write_text(
+        "processor\t: 0\nvendor_id\t: AuthenticAMD\n"
+        "model name\t: AMD EPYC 7282 16-Core Processor\n\n"
+        "processor\t: 1\nmodel name\t: AMD EPYC 7282 16-Core Processor\n"
+    )
+    assert device_module.cpu_model(cpuinfo) == "AMD EPYC 7282 16-Core Processor"
+    assert device_module.cpu_model(tmp_path / "absent") in (platform.processor(),
+                                                            platform.machine())  # fmt: skip
+    monkeypatch.setattr(device_module, "CPUINFO", cpuinfo)
+    assert host_cpu() == {"model": "AMD EPYC 7282 16-Core Processor",
+                          "logical_cpus": os.cpu_count()}  # fmt: skip
+    settings = device_settings(torch.device("cpu"))
+    assert settings["host_cpu"]["model"] == "AMD EPYC 7282 16-Core Processor"
+    identity = device_module.platform_identity(settings, torch.__version__)
+    assert "host_cpu" not in json.dumps(identity)
 
 
 def test_unavailable_mps_raises_instead_of_falling_back(monkeypatch):

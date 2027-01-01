@@ -676,6 +676,77 @@ No v1.1 result exists yet. The v1.0 results, reports and fast-tier numbers are u
     fingerprint as its provenance, and the commit hash is logged beside the results;
   - the code fingerprints of every experiment and Stage 1 tool change; M5 and M12 were run again
     on the Mac: every result value unchanged (M5's 48 records and `flops.md` identical; in M12 only the code fingerprint and the judge's times and memory differ); the v1.0 reference test: every v1.0 value unchanged.
+- The pod runs the commit continuous integration passed, and stricter Stage 1 checks (owner,
+  1 January 2027):
+  - continuous integration downloads text8 with the project's own tool, its checksums checked, so
+    that the tests that need it run on Linux, and stops after 150 minutes (the suite took up to
+    98 minutes in a Linux container with text8); the extracted file is cached between runs,
+    keyed on the file that holds its SHA-256, and the same tool checks a cached file without
+    downloading it, so that the gate does not depend on the download site at every run;
+  - continuous integration has two jobs, `lint` (ruff at the version `requirements.txt` pins, no
+    torch) and `tests`, one run per branch (a newer push cancels the older run), a manual
+    trigger, and the text8 cache keyed on `hashFiles('src/equipoise/tasks/text8.py')`, as the
+    Scientific Python Development Guide lays out ("GitHub Actions: Intro", GH101 and GH102); the
+    reasons moved from the workflow's comments to docs/reproducing.md;
+  - the runbook's pod takes the commit of a green push run on `v1.1-dev`, never of a
+    pull-request run, which tests a merge commit, and its cost estimates give the Secure Cloud
+    price ($0.89 per hour) beside the Community Cloud one;
+  - the runbook's setup block checks out the exact commit of the green run, verifies it before
+    installing anything, refuses a clone at another commit and can be run again on the same pod;
+  - MPS tests: one stays only where it runs code that v1.0 runs on MPS. Removed: the resume check
+    of the v1.1 training engine, and the MPS variants of the W1 flag checks that only read
+    configuration values. Kept on MPS in W1: RMSNorm, the rotary positions, the block, the
+    worked example and the seven S2 flag checks that run the model's or the loop's code (v1.0's
+    text experiment trains the same S2 loop on MPS);
+  - the energy check's rule is stated: a phase with any interval whose energy was not read has no
+    mean power, so `load_above_idle` fails; incomplete energy data stops the check and is never
+    averaged over (before 31 December 2026 unread intervals were left out of the mean);
+  - `energy-check --device cpu` never reads a GPU's counter: its figures are null with the reason;
+    before, on a machine with a GPU, it read GPU 0's;
+  - the schema check refuses a directory whose timings ran on two device types, read from
+    `conditions.device_settings`; before, it compared the thermal keys, of which one is left;
+  - the code fingerprints of ten v1.1 experiments (a docstring of `training/engine.py`), then of
+    three of them again (the docstring of `Conditions.free_memory_bytes` in `metrics/latency.py`,
+    which says that a timing's free memory is read in the measured child after its timed calls,
+    not comparable with `memory.json`'s), and of the Stage 1 tools change, no v1.0 experiment's; M5 and M12 were run again on the
+    Mac: every result value unchanged (M5's records and `flops.md` identical; in M12 only the code
+    fingerprint and the judge's times and memory differ).
+- v1.1 on CUDA only, one free memory, and Linux continuous integration as the gate (owner,
+  31 December 2026):
+  - on the RTX 4090 pod of 31 December 2026 the setup, ruff and the CUDA suite passed, and the CPU
+    suite failed 26 tests that passed on the Mac: `measure` read the free memory with macOS's
+    `memory_pressure`, which Linux lacks, so M1 could not run there; a measured child tied itself
+    to its parent only after importing torch, so a child still importing outlived a parent ended
+    by SIGKILL; and the pilot's command-line test made its tuned records from other data than
+    the `data/text8` it read;
+  - v1.1 runs on CUDA only: everything that measured v1.1 on macOS is removed (the free memory of
+    `memory_pressure` in `tools/measurement.py` and `metrics/latency.py`, the thermal pressure
+    level read through libSystem, the chip and system energy of zeus-apple-silicon and the I/O
+    registry with their checks and the `energy` extra, the MPS watermark options of the Stage 1
+    tools, the MPS branches of the v1.1 timing and memory code, and the Mac's timing-unit commands
+    in docs/reproducing.md); the v1.1 experiments and the Stage 1 tools take the CPU and CUDA
+    only, and the Stage 1 tools default to CUDA. Every v1.0 path is unchanged, MPS included; v1.0's budget tool
+    keeps its watermark ratios and macOS free memory (`tools/text_budget.py`);
+  - one free memory for v1.1, NVML's free device memory on CUDA and null with the reason on the
+    CPU (`runtime/memory.free_memory`), in the conditions of every timing and in Stage 1's
+    `memory.json`;
+  - every measured child starts through `tools/measured_child.py`, which ties it to its parent
+    before the measuring module is imported: the kernel's parent-death signal on Linux
+    (`prctl(PR_SET_PDEATHSIG, SIGKILL)`) and a check of its parent on every system;
+  - every device record holds the host's CPU model and its number of logical CPUs (`host_cpu`),
+    recorded and never compared, and the pod's record files add `lscpu.txt`;
+  - continuous integration runs on every push to `v1.1-dev` too, and installs the package in
+    editable mode, as docs/reproducing.md does, so that the tools a test starts in a child
+    process import the repository's source; the runbook rents a pod only for a commit whose CI
+    run is green, moves the CPU suite off the pod (54 minutes of paid GPU time there) and starts
+    every new pod with three checks (the driver, CUDA through the image's own torch, the download
+    speed), after several Community Cloud hosts with the driver 595.112.07 failed `cuInit` with
+    CUDA_ERROR_UNKNOWN (999); the setup, ruff and the CUDA suite ran on a Secure Cloud RTX 4090,
+    the benchmark has not run, and the cloud for training is decided after it;
+  - the code fingerprints of 28 of the 32 experiments and of every Stage 1 tool change
+    (`equipoise.runtime`); M5 and M12 were run again on the Mac: every result value unchanged
+    (M5's records and `flops.md` identical; in M12 only the code fingerprint and the judge's
+    times and memory differ).
 - Community Cloud, a platform identity of the GPU model, and the Mac's timings archived (owner,
   3 December 2026):
   - v1.1 runs on RunPod Community Cloud RTX 4090 pods, on-demand at $0.34/h (RunPod's RTX 4090

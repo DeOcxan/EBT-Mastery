@@ -464,6 +464,32 @@ def test_the_memory_check_uses_the_faster_layout():
     assert (decision.choice["batch_size"], decision.choice["layout"]) == (64, "full")
 
 
+def test_v1_0s_measured_process_gets_both_watermark_ratios_and_refuses_a_low_above_the_high(
+    monkeypatch,
+):
+    """v1.0's budget tool keeps the MPS memory limits it measured with (method.md section 18.7):
+    each measured process starts with both watermark ratios set together, the defaults 1.0 and
+    0.8, this process's PID as its parent and no bytecode files, and a low ratio above the high
+    one is refused before any process starts. Before 2026-12-31 this lived in
+    tools/measurement.py, tested through M1, whose watermarks are gone."""
+    import os
+
+    from tools import text_budget
+    from tools.measured_child import PARENT_VARIABLE
+
+    monkeypatch.delenv("PYTORCH_MPS_HIGH_WATERMARK_RATIO", raising=False)
+    assert (text_budget.HIGH_WATERMARK_RATIO, text_budget.LOW_WATERMARK_RATIO) == ("1.0", "0.8")
+    env = text_budget.measurement_environment("1.0", "0.8")
+    assert (env["PYTORCH_MPS_HIGH_WATERMARK_RATIO"], env["PYTORCH_MPS_LOW_WATERMARK_RATIO"]) == (
+        "1.0", "0.8")  # fmt: skip
+    assert env[PARENT_VARIABLE] == str(os.getpid()) and env["PYTHONDONTWRITEBYTECODE"] == "1"
+    assert "PYTORCH_MPS_HIGH_WATERMARK_RATIO" not in os.environ  # this process is unchanged
+    args = text_budget.parse(["out"])
+    assert (args.high_watermark_ratio, args.low_watermark_ratio) == ("1.0", "0.8")
+    with pytest.raises(ValueError, match=r"low watermark ratio 0\.9 must lie in \[0, the high"):
+        text_budget.measurement_environment("0.5", "0.9")
+
+
 def test_memory_exactly_at_75_percent_of_free_memory_fits():
     """Section 18.7 item 2: peak memory "at most 75%" of the free memory, so the limit fits."""
     split, full, base = setting(384, 6, 256, 64, peak=7.5)

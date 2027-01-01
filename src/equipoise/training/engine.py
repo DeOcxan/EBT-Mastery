@@ -60,8 +60,8 @@ class RunProvenance:
     """What a resumed run must share with the run that wrote its checkpoint: the code, the torch
     version, the data, the device type, the GPU's identity (`runtime.device.gpu_identity`) and
     the device's settings (owner, 2026-12-03: no run is resumed on any mismatch, a run started
-    on MPS never on CUDA; `runtime.device.platform_identity`). The last two are JSON texts, null
-    on the CPU and MPS."""
+    on one device type never on another; `runtime.device.platform_identity`). The last two are
+    JSON texts, null on the CPU. v1.1 runs on CUDA only (owner, 2026-12-31)."""
 
     code_fingerprint: str
     torch_version: str

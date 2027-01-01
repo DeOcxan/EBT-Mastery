@@ -4,14 +4,12 @@ usage: python -m tools.v11_budget compare-m1 A B
 
 A and B are two M1 directories (hardware.jsonl, oom.jsonl), for example a unit's D and its repeat
 outside the repository. Per setting: the ratio B / A of the forward-backward medians, the
-1-minute load average each was measured at, the thermal state at the start and end of each (on
-MPS the thermal pressure level, 0 nominal to 4 sleeping; on CUDA the GPU's temperature in °C,
-marked "!" under a thermal slowdown; "?" where it could not be read, "—" in a record made before
-it was recorded) and whether each reached its steady state (owner, 2026-12-02), and whether the
-ratio lies within 10%; then whether every setting agrees. M1 counts as repeatable when every
-setting of either run was measured in both with its ratio within 10% (1 / 1.1 to 1.1, the C6
-floor of `latency.repeatability`), or ran out of memory in both. It reads only; it writes
-nothing.
+1-minute load average each was measured at, the thermal state at the start and end of each (the
+GPU's temperature in °C, marked "!" under a thermal slowdown; "?" where it could not be read, "—"
+in a record without it) and whether each reached its steady state (owner, 2026-12-02), and
+whether the ratio lies within 10%; then whether every setting agrees. M1 counts as repeatable when
+every setting of either run was measured in both with its ratio within 10% (1 / 1.1 to 1.1, the C6
+floor of `latency.repeatability`), or ran out of memory in both. It reads only; it writes nothing.
 """
 
 import math
@@ -28,24 +26,19 @@ def within(ratio: float) -> bool:
 
 
 def thermal(record: dict | None) -> str | None:
-    """The thermal state at the start and end of a setting, as "start→end": the thermal pressure
-    levels on MPS; on CUDA the GPU's temperatures in °C, each marked "!" under a thermal
-    slowdown. None for no record or a record made before the state was recorded."""
+    """The thermal state at the start and end of a setting, as "start→end": the GPU's
+    temperatures in °C, each marked "!" under a thermal slowdown. None for no record or a record
+    without NVML's reading."""
     conditions = (record or {}).get("conditions") or {}
-    if conditions.get("gpu_thermal") is not None:
-        shown = []
-        for edge in ("start", "end"):
-            reading = conditions["gpu_thermal"][edge]
-            degrees = reading["temperature_celsius"]
-            mark = "!" if reading["thermal_slowdown"] else ""
-            shown.append("?" if degrees is None else f"{degrees}{mark}")
-        return "→".join(shown) + " °C"
-    levels = conditions.get("thermal_pressure")
-    if levels is None:
+    if conditions.get("gpu_thermal") is None:
         return None
-    shown = ["?" if levels[edge]["level"] is None else str(levels[edge]["level"])
-             for edge in ("start", "end")]  # fmt: skip
-    return "→".join(shown)
+    shown = []
+    for edge in ("start", "end"):
+        reading = conditions["gpu_thermal"][edge]
+        degrees = reading["temperature_celsius"]
+        mark = "!" if reading["thermal_slowdown"] else ""
+        shown.append("?" if degrees is None else f"{degrees}{mark}")
+    return "→".join(shown) + " °C"
 
 
 def compare_m1(first: Path, second: Path) -> dict:

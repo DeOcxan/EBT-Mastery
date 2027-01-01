@@ -16,10 +16,10 @@ timing subcommands, M5's flops, M12's metric-choice and the energy check, `DISCA
 records is left in the directory, and the one-fingerprint rule holds for the invocations that are
 not discarded (owner, 2026-11-30; flops 2026-12-01; energy-check 2026-12-03). An invocation of
 `measure` may carry the record of its heat soak (`heat_soak`). Every timed record of M1, M6 and
-M7 holds its steady state (`STEADY`) and the thermal pressure level at its start and end in its
-conditions (`THERMAL`, each reading `READING`; owner, 2026-12-02). The energy check
-(`energy_check.py`, item 23) waits for a settled machine as the timing subcommands do and writes
-energy_check.json once (owner, 2026-12-02).
+M7 holds its steady state (`STEADY`) and NVML's thermal reading at its start and end in its
+conditions (`THERMAL`, each reading `GPU_READING`; owner, 2026-12-02; CUDA only from 2026-12-31).
+The energy check (`energy_check.py`, item 23) waits for a settled machine as the timing
+subcommands do and writes energy_check.json once (owner, 2026-12-02).
 """
 
 import json
@@ -27,6 +27,7 @@ from pathlib import Path
 
 from equipoise.runtime import nvml
 from tools.v11_budget.discard import OWN_RECORDS
+from tools.v11_budget.machine import THERMAL_KEY
 
 LINES = {
     "hardware.jsonl": {
@@ -54,10 +55,7 @@ LINE_ALTERNATIVES = {"oom.jsonl": [{"key", "exit", "reason", "message"}]}
 """Other field sets a line may hold: an out of memory of M1 with its message, from 2026-12-03
 (`tools.measurement.run_measurement`, `with_message`)."""
 DOCUMENTS = {
-    "memory.json": {
-        "date", "free_percent", "total_gib", "free_gib", "loadavg", "timeout_seconds",
-        "high_watermark_ratio", "low_watermark_ratio",
-    },
+    "memory.json": {"date", "device", "gpu_memory", "loadavg", "timeout_seconds"},
     "span_index.json": {
         "characters", "symbols", "seed", "span", "build_seconds", "index_bytes",
         "peak_rss_before_bytes", "peak_rss_after_bytes", "lookup_windows", "lookup_found",
@@ -73,16 +71,13 @@ DOCUMENTS = {
         "floor_ngram_order", "floor_values", "floor_inputs",
     },
     "energy_check.json": {
-        "device", "phases_seconds", "interval_seconds", "dry", "chip_reason", "workload",
+        "device", "phases_seconds", "interval_seconds", "dry", "gpu_reason", "workload",
         "workload_log", "intervals", "phases", "checks", "counter_check", "verdict",
     },
 }  # fmt: skip
-"""The top-level fields of each JSON record."""
-ALTERNATIVES = {
-    "memory.json": [{"date", "device", "gpu_memory", "loadavg", "timeout_seconds"}],
-}
-"""Other field sets a JSON record may hold: memory.json of a CUDA measurement
-(`tools.v11_budget.machine.memory_record`)."""
+"""The top-level fields of each JSON record: memory.json is `machine.memory_record`'s. The macOS
+memory.json of Stage 1's Mac timings (free_percent, the watermark ratios) was archived with them
+on 2026-12-03 and is no longer read (owner, 2026-12-31)."""
 INVOCATION = {"argv", "version", "started", "code_fingerprint"}
 PLATFORM = {"torch", "device_type", "gpu"}
 """The platform an invocation ran on (`machine.invocation_platform`), recorded from 2026-12-03;
@@ -102,15 +97,11 @@ HEAT_SOAK = {
 """The record of M1's heat soak (`heat_soak.soak`), in a `measure` invocation."""
 STEADY = {"window", "threshold", "limit", "iterations", "seconds", "cov", "steady"}
 """The record of a setting's steady state (`tools.measurement.steady_state`)."""
-THERMAL, READING = {"start", "end"}, {"level", "name", "reason"}
-"""The thermal pressure level at a timing's start and end, each one reading
-(`tools.measurement.thermal_reading`)."""
+THERMAL = {"start", "end"}
+"""A timing's thermal readings, at its start and end."""
 GPU_READING = {*nvml.THERMAL_FIELDS, "unread", "reason"}
 """NVML's thermal reading of a GPU on CUDA (`equipoise.runtime.nvml.thermal`): its fields,
 `throttled` among them, those it could not read (`unread`) and the reason it could read none."""
-THERMAL_READINGS = {"thermal_pressure": READING, "gpu_thermal": GPU_READING}
-"""The key of a timing's thermal readings in its conditions, by platform (MPS, CUDA;
-`tools.v11_budget.machine`), and the fields of each reading."""
 DISCARDED = {"reason", "moved_to", "by"}
 """The mark of a discarded invocation (`discard.py`)."""
 TIMED = {"measure", "latency", "energy-check"}
@@ -151,19 +142,28 @@ def timed_parts(name: str, record: dict) -> list[tuple[dict, dict]]:
     return []
 
 
+def device_type(conditions: dict) -> str | None:
+    """The device type a timing ran on: `conditions.device_settings.type`
+    (`runtime.device.device_settings`), None where the record lacks it."""
+    settings = conditions.get("device_settings")
+    return settings.get("type") if isinstance(settings, dict) else None
+
+
 def timing_holds(name: str, record: dict) -> bool:
     """Every timed part of a record holds its steady state and its thermal readings at its start
-    and end, each with their fields: the thermal pressure level (MPS) or NVML's reading (CUDA),
-    exactly one of the two."""
+    and end, each with NVML's fields (`GPU_READING`), under `machine.THERMAL_KEY`, the one key of
+    its conditions that names a thermal reading: a timing with another, such as the macOS
+    `thermal_pressure` of the archived Mac timings, alone or beside it, is refused (owner,
+    2026-12-31: v1.1 on CUDA only)."""
     for steady, conditions in timed_parts(name, record):
-        found = [key for key in THERMAL_READINGS if key in conditions]
-        if len(found) != 1 or set(steady) != STEADY:
+        if [key for key in conditions if "thermal" in key] != [THERMAL_KEY]:
             return False
-        levels, reading = conditions[found[0]], THERMAL_READINGS[found[0]]
+        levels = conditions[THERMAL_KEY]
         if (
-            not isinstance(levels, dict)
+            set(steady) != STEADY
+            or not isinstance(levels, dict)
             or set(levels) != THERMAL
-            or any(set(levels[edge]) != reading for edge in THERMAL)
+            or any(set(levels[edge]) != GPU_READING for edge in THERMAL)
         ):
             return False
     return True
@@ -171,7 +171,7 @@ def timing_holds(name: str, record: dict) -> bool:
 
 def problems(directory: Path) -> list[str]:
     """Every way the recorded measurements of `directory` break their schema or their stamp."""
-    found, platforms = [], set()
+    found, devices = [], set()
     for name, fields in LINES.items():
         path = directory / name
         if path.exists():
@@ -186,15 +186,15 @@ def problems(directory: Path) -> list[str]:
                     found.append(f"{path}:{number}: a steady state or thermal level of other "
                                  "fields")  # fmt: skip
                 else:
-                    platforms |= {key for _, conditions in timed_parts(name, record)
-                                  for key in THERMAL_READINGS if key in conditions}  # fmt: skip
-    if len(platforms) > 1:
-        found.append(f"{directory}: timings of more than one platform ({sorted(platforms)}); "
-                     "results are not guaranteed reproducible across platforms")  # fmt: skip
+                    devices |= {device_type(conditions) for _, conditions in
+                                timed_parts(name, record)}  # fmt: skip
+    if len(devices) > 1:
+        found.append(f"{directory}: timings of more than one device type "
+                     f"({sorted(devices, key=str)}); results are not guaranteed reproducible "
+                     "across platforms")  # fmt: skip
     for name, fields in DOCUMENTS.items():
         path = directory / name
-        allowed = [fields, *ALTERNATIVES.get(name, ())]
-        if path.exists() and set(json.loads(path.read_text())) not in allowed:
+        if path.exists() and set(json.loads(path.read_text())) != fields:
             found.append(f"{path}: the fields differ from {sorted(fields)}")
     for name, word in TEXTS.items():
         path = directory / name

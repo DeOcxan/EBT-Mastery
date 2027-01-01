@@ -26,8 +26,11 @@ from equipoise.runtime.device import DEVICES
 
 V1_0_DEVICES = ("cpu", "mps")
 """The devices of the v1.0 experiments, which stay on the CPU and MPS: results are not guaranteed
-reproducible across platforms, so v1.0 is not rerun on CUDA (method.md section 26.12). The v1.1
-text8 experiments take every device of `DEVICES`."""
+reproducible across platforms, so v1.0 is not rerun on CUDA (method.md section 26.12)."""
+V1_1_DEVICES = ("cpu", "cuda")
+"""The devices of the v1.1 text8 experiments and of the Stage 1 measurements: v1.1 runs on CUDA
+only (owner, 2026-12-31; method.md section 26.12); the CPU serves the tests and the computations
+that do not depend on the machine."""
 
 PROJECT = "equipoise-lm"
 """The project name in the pyproject.toml of the repository root."""

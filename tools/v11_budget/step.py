@@ -3,7 +3,7 @@ with the replay buffer full, and of the optimizer step apart, with the peak memo
 FLOPs per step (Stage 1, M1; owner, 2026-11-28).
 
 usage: python -m tools.v11_budget.step --dim D --depth L --seq S --batch B
-       --model {autoregressive,ebt} [--steps K] [--device {cpu,mps,cuda}] [--repeats 5]
+       --model {autoregressive,ebt} [--steps K] [--device {cpu,cuda}] [--repeats 5]
        [--evaluation-warmup 2] [--steady-window 10] [--steady-threshold 0.02]
        [--steady-limit 30] [--vocabulary 27] [--head-width 64]
 
@@ -23,11 +23,10 @@ k: M1 asks for it (--evaluate 1) once per family, size and micro-batch, and reco
 The device is selected and, on CUDA, configured by `equipoise.runtime.device.select_device` before
 any work (deterministic algorithms, strict float32; method.md section 26.12), and its settings are
 recorded in the conditions (`device_settings`). The thermal state (`tools.v11_budget.machine.
-thermal`: the thermal pressure level on MPS, NVML's temperature, SM clock and clocks event reasons
-on CUDA) is read before the steady state and after the last timed call, and recorded in the
-conditions. Output: one JSON record on
-standard output; an out of memory ends the process with an error whose text says so. The process
-ends itself at once when its parent is gone (`tools.measurement.exit_with_parent`).
+thermal`: NVML's temperature, SM clock and clocks event reasons) is read before the steady
+state and after the last timed call, and recorded in the conditions. Output: one JSON record on
+standard output; an out of memory ends the process with an error whose text says so. Started by M1
+through `tools.measured_child`, the process ends itself at once when its parent is gone.
 """
 
 import argparse
@@ -42,19 +41,16 @@ import torch
 
 from equipoise.config import HEAD_WIDTH, Family, TextTransformerConfig
 from equipoise.data.batch import Batch
+from equipoise.experiments.cli import V1_1_DEVICES
 from equipoise.experiments.protocol_config import S2_THINKING
 from equipoise.metrics.latency import synchronize
-from equipoise.runtime.device import DEVICES, select_device
+from equipoise.runtime.device import select_device
 from equipoise.runtime.memory import memory_size, memory_snapshot
 from equipoise.runtime.seeding import make_generator, seed_everything
 from equipoise.tasks.families import ADAPTERS
 from equipoise.training.accumulate import backward_share, micro_parts, trainable_parameters
 from equipoise.training.optimizer import adamw
-from tools.measurement import (
-    add_steady_arguments,
-    exit_with_parent,
-    steady_state,
-)
+from tools.measurement import add_steady_arguments, steady_state
 from tools.v11_budget import machine
 from tools.v11_budget.common import conditions_of
 
@@ -186,7 +182,7 @@ def measure(args: argparse.Namespace) -> dict:
         "steady_state": steady, "evaluation_warmup": args.evaluation_warmup,
         "largest_memory_bytes": training.largest, "memory_source": snapshot.source,
         "conditions": {**conditions_of(device, args.batch, args.seq),
-                       machine.thermal_key(device): {"start": begun, "end": ended}},
+                       machine.THERMAL_KEY: {"start": begun, "end": ended}},
         "finite": all(math.isfinite(part.loss.item()) for part in timed.done),
     }  # fmt: skip
 
@@ -199,7 +195,7 @@ def add_setting_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--batch", type=int, required=True)
     parser.add_argument("--model", choices=[str(f) for f in Family], required=True)
     parser.add_argument("--steps", type=int, default=0, help="k of the EBT; 0 for none")
-    parser.add_argument("--device", default="mps", choices=list(DEVICES))
+    parser.add_argument("--device", default="cuda", choices=list(V1_1_DEVICES))
     parser.add_argument("--vocabulary", type=int, default=27)
     parser.add_argument("--head-width", type=int, default=HEAD_WIDTH)
 
@@ -217,5 +213,4 @@ def parse(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 if __name__ == "__main__":
-    exit_with_parent()
     print(json.dumps(measure(parse()), sort_keys=True))

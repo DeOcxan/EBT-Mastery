@@ -1,36 +1,13 @@
-"""Energy of a time window on Apple silicon without elevated rights (design.md section 4.9, item 23,
-option 3; owner, 2026-12-02; docs/method.md section 26.11).
-
-Two sources, read independently:
-
-- the chip (`ChipEnergy`), the main source: the energy of the CPU, GPU, ANE and DRAM over a window,
-  from the IOReport "Energy Model" counters through zeus-apple-silicon (ML.ENERGY's Zeus;
-  `begin_window` / `end_window`, in mJ, no sudo). Zeus calls them "believed to be model-based
-  estimates", and windows under about 10 ms are dominated by quantization. A component the
-  hardware does not expose is None;
-- the system (`system_energy`), the cross-check: the input power the machine's power telemetry
-  reports in the I/O registry (`ioreg -rw0 -c AppleSmartBattery`, PowerTelemetryData), whose
-  accumulators give the mean system load over a window: Δ AccumulatedSystemLoad /
-  Δ SystemLoadAccumulatorCount (mW), times the window's seconds. It covers the whole machine
-  (display, SSD, fans, power conversion), as MLPerf Power measures the full system. These keys
-  are not API (Apple's developer forums, thread 725464), so they are read as found and their
-  absence is recorded. A window during which the battery charged or discharged (IsCharging, a
-  non-zero BatteryPower or a growing BatteryPowerAccumulatorCount at either end, or no external
-  power) does not give the system's consumption: its system figure is marked invalid, never used.
-
-On CUDA (method.md section 26.11) the main source is the GPU's energy from NVML's cumulative
-energy counter through Zeus (`GpuEnergy`), and the system's input energy is not available: its
-figure is null, "not applicable on this platform" (`no_system_reading`).
-
-Where a source cannot be read its figure is null with the reason. No module of the package and no
-other tool imports this module: the fingerprints of the timing tools do not cover it.
+"""Energy of a time window on an NVIDIA GPU (design.md section 4.9, item 23; docs/method.md
+section 26.11): the difference of NVML's cumulative energy counter at the window's ends
+(`GpuEnergy`), and the check of that counter against the power polled over the same span
+(`CounterCheck`). v1.1 is measured on CUDA only (owner, 2026-12-31). Where the GPU cannot be read
+its figure is null with the reason. No module of the package imports this module.
 """
 
 import itertools
 import os
-import re
 import statistics
-import subprocess
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -41,144 +18,6 @@ from equipoise.runtime import nvml
 
 Record = dict[str, Any]
 
-CHIP_FIELDS = {"cpu_mj": "cpu_total_mj", "gpu_mj": "gpu_mj", "ane_mj": "ane_mj",
-               "dram_mj": "dram_mj"}  # fmt: skip
-"""The chip components recorded, by their name here and in zeus-apple-silicon's
-AppleEnergyMetrics; CPU is the whole CPU (both clusters with their managers)."""
-IOREG = ["ioreg", "-rw0", "-c", "AppleSmartBattery"]
-TELEMETRY = (
-    "AccumulatedSystemLoad", "SystemLoadAccumulatorCount", "SystemLoad", "SystemPowerIn",
-    "SystemVoltageIn", "SystemCurrentIn", "BatteryPower", "AccumulatedBatteryPower",
-    "BatteryPowerAccumulatorCount",
-)  # fmt: skip
-"""The PowerTelemetryData fields read (mW, mV, mA, and their accumulators)."""
-
-
-class ChipEnergy:
-    """Windows of chip energy through zeus-apple-silicon; `reason` is set, and every window null,
-    where it cannot be loaded."""
-
-    def __init__(self, monitor: Callable[[], Any] | None = None) -> None:
-        self.reason, self.monitor, self.count = None, None, 0
-        try:
-            if monitor is None:
-                from zeus_apple_silicon import AppleEnergyMonitor as monitor
-            self.monitor = monitor()
-        except Exception as error:  # ImportError, or no IOReport on this machine
-            self.reason = f"zeus-apple-silicon unavailable: {type(error).__name__}: {error}"
-
-    def begin(self) -> str | None:
-        """Start a window; its key, None if the chip cannot be read."""
-        if self.monitor is None:
-            return None
-        self.count += 1
-        key = f"window {self.count}"
-        try:
-            self.monitor.begin_window(key)
-        except Exception as error:
-            self.reason = f"begin_window failed: {error}"
-            return None
-        return key
-
-    def end(self, key: str | None) -> Record:
-        """The energy of the window `key` by component (mJ, None where not exposed), or null
-        figures with the reason."""
-        if key is None:
-            return {**dict.fromkeys(CHIP_FIELDS), "reason": self.reason or "no window"}
-        try:
-            metrics = self.monitor.end_window(key)
-        except Exception as error:
-            return {**dict.fromkeys(CHIP_FIELDS), "reason": f"end_window failed: {error}"}
-        values = {name: getattr(metrics, field, None) for name, field in CHIP_FIELDS.items()}
-        return {**{k: None if v is None else int(v) for k, v in values.items()}, "reason": None}
-
-
-def chip_total(record: Record) -> float | None:
-    """The chip energy of a window over its exposed components (mJ); None if none is."""
-    values = [record[name] for name in CHIP_FIELDS if record.get(name) is not None]
-    return float(sum(values)) if values else None
-
-
-def parse_battery(text: str) -> Record:
-    """The PowerTelemetryData fields (TELEMETRY) and the battery state (ExternalConnected,
-    IsCharging) from the output of `ioreg -rw0 -c AppleSmartBattery`; a field not found is None."""
-    found = re.search(r'"PowerTelemetryData" = \{([^}]*)\}', text)
-    telemetry = dict(re.findall(r'"(\w+)"=(-?\d+)', found.group(1))) if found else {}
-    state = {}
-    for name in ("ExternalConnected", "IsCharging"):
-        match = re.search(rf'"{name}" = (Yes|No)', text)
-        state[name] = None if match is None else match.group(1) == "Yes"
-    return {**{name: None if name not in telemetry else int(telemetry[name])
-               for name in TELEMETRY}, **state}  # fmt: skip
-
-
-def read_battery(run: Callable[[list[str]], str] | None = None) -> Record:
-    """One reading of the power telemetry now, with the monotonic time; `reason` says why it is
-    empty where it cannot be read."""
-    run = run or (lambda command: subprocess.run(command, capture_output=True, text=True).stdout)
-    now = time.monotonic()
-    try:
-        text = run(IOREG)
-    except (FileNotFoundError, OSError) as error:
-        return {"time": now, "reason": f"ioreg not run: {error}"}
-    reading = parse_battery(text)
-    missing = [k for k in ("AccumulatedSystemLoad", "SystemLoadAccumulatorCount")
-               if reading[k] is None]  # fmt: skip
-    reason = f"no PowerTelemetryData {', '.join(missing)} in ioreg" if missing else None
-    return {"time": now, **reading, "reason": reason}
-
-
-def battery_state(reading: Record) -> Record:
-    """The battery state of one reading: external power, charging, battery power (mW)."""
-    return {"external_connected": reading.get("ExternalConnected"),
-            "is_charging": reading.get("IsCharging"),
-            "battery_power_mw": reading.get("BatteryPower")}  # fmt: skip
-
-
-def battery_moved(start: Record, end: Record) -> str | None:
-    """Why the battery charged or discharged during the window, None if it did not."""
-    for edge, reading in (("start", start), ("end", end)):
-        if reading.get("ExternalConnected") is False:
-            return f"no external power at the {edge}"
-        if reading.get("IsCharging"):
-            return f"charging at the {edge}"
-        if reading.get("BatteryPower"):
-            return f"battery power {reading['BatteryPower']} mW at the {edge}"
-    counts = (start.get("BatteryPowerAccumulatorCount"), end.get("BatteryPowerAccumulatorCount"))
-    if None not in counts and counts[1] != counts[0]:
-        return "the battery power accumulator grew during the window"
-    return None
-
-
-def system_energy(start: Record, end: Record) -> Record:
-    """The system energy of the window between two readings (`read_battery`): the mean system
-    load (Δ AccumulatedSystemLoad / Δ SystemLoadAccumulatorCount, mW) times the seconds between
-    them; the telemetry samples in the window; `valid` False, with the reason, when the battery
-    charged or discharged (`battery_moved`) or the figure cannot be formed."""
-    seconds = end["time"] - start["time"]
-    record = {"seconds": seconds, "samples": None, "mean_power_mw": None, "energy_mj": None,
-              "valid": False, "reason": None,
-              "battery": {"start": battery_state(start), "end": battery_state(end)}}  # fmt: skip
-    for reading in (start, end):
-        if reading.get("reason"):
-            record["reason"] = reading["reason"]
-            return record
-    samples = end["SystemLoadAccumulatorCount"] - start["SystemLoadAccumulatorCount"]
-    record["samples"] = samples
-    if samples <= 0:
-        record["reason"] = "no telemetry sample in the window"
-        return record
-    mean = (end["AccumulatedSystemLoad"] - start["AccumulatedSystemLoad"]) / samples
-    record["mean_power_mw"], record["energy_mj"] = mean, mean * seconds
-    moved = battery_moved(start, end)
-    record["valid"], record["reason"] = moved is None, moved
-    return record
-
-
-NOT_APPLICABLE = "not applicable on this platform"
-"""The reason of every system figure on CUDA: the power telemetry of the I/O registry is a Mac's;
-a rented GPU's host has no reading of its input energy available to this project."""
-
 
 class GpuEnergy:
     """Windows of an NVIDIA GPU's energy on CUDA (method.md section 26.11): the difference of NVML's
@@ -188,8 +27,8 @@ class GpuEnergy:
     only part of the runtime (Yang et al., "Part-time Power Measurements: nvidia-smi's Lack of
     Attention", arXiv:2312.02741: on A100 and H100 about 25%). Zeus's own `ZeusMonitor` would
     poll power on a GPU without the counter; here a GPU without it (`supports_get_total_energy_
-    consumption` false) records null figures with the reason. The record has the fields of the
-    chip's (`CHIP_FIELDS`), the GPU's alone filled, so `chip_total` is the GPU's energy."""
+    consumption` false) records null figures with the reason. The record is the GPU's energy in mJ
+    (`gpu_mj`) and the reason it is null."""
 
     def __init__(
         self,
@@ -227,14 +66,28 @@ class GpuEnergy:
 
     def end(self, start: int | None) -> Record:
         """The GPU's energy since `start` (mJ), or null figures with the reason."""
-        empty = dict.fromkeys(CHIP_FIELDS)
         if start is None:
-            return {**empty, "reason": self.reason or "no window"}
+            return {"gpu_mj": None, "reason": self.reason or "no window"}
         try:
             now = int(self.gpus.get_total_energy_consumption(self.index))
         except Exception as error:
-            return {**empty, "reason": f"get_total_energy_consumption failed: {error}"}
-        return {**empty, "gpu_mj": now - start, "reason": None}
+            return {"gpu_mj": None, "reason": f"get_total_energy_consumption failed: {error}"}
+        return {"gpu_mj": now - start, "reason": None}
+
+
+class NoGpuEnergy:
+    """The GPU-energy reader of a device that is no NVIDIA GPU (the CPU, for the tests): every
+    window null with the reason, as `machine.thermal` reads the CPU, so that no run on the CPU
+    records GPU 0's counter."""
+
+    def __init__(self, device) -> None:
+        self.reason = f"read on CUDA only, not on {device}"
+
+    def begin(self) -> None:
+        return None
+
+    def end(self, start) -> Record:
+        return {"gpu_mj": None, "reason": self.reason}
 
 
 ZEUSD_VARIABLES = ("ZEUSD_SOCK_PATH", "ZEUSD_HOST_PORT")
@@ -364,8 +217,3 @@ class CounterCheck:
         if self.failure is not None:
             return {**found, "counter_consistent": False, "reason": self.failure}
         return found
-
-
-def no_system_reading() -> Record:
-    """The system reading on CUDA: none, with the reason (`NOT_APPLICABLE`)."""
-    return {"time": time.monotonic(), "reason": NOT_APPLICABLE}

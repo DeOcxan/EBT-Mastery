@@ -1,6 +1,8 @@
 """Memorization against the training text, and latency and memory snapshots (method.md sections 26.8
 and 26.9)."""
 
+import subprocess
+
 import numpy as np
 import pytest
 import torch
@@ -16,6 +18,7 @@ from equipoise.metrics.latency import (
 )
 from equipoise.metrics.memorization import build_index, memorization, windows_of
 from equipoise.models.text_transformer import CausalTransformer
+from equipoise.runtime.device import host_cpu
 from equipoise.runtime.memory import memory_snapshot
 from support import CPU
 
@@ -91,15 +94,37 @@ def test_latency_records_its_conditions_and_its_percentiles():
     assert "process" in memory.source
     # Every timing carries its device's configuration; on the CPU no peak to reset and no GPU
     # thermal reading (owner, 2026-12-03).
-    assert conditions.device_settings == {"type": "cpu"}
+    assert conditions.device_settings == {"type": "cpu", "host_cpu": host_cpu()}
     assert rate.peak_memory_reset is False and rate.thermal is None
 
 
-def test_the_free_memory_is_null_with_its_reason_outside_macos(monkeypatch):
-    monkeypatch.setattr(latency_module.sys, "platform", "linux")
-    assert latency_module.free_memory() == (None, "not read outside macOS (linux)")
+def test_the_free_memory_is_the_one_nvml_definition_on_cuda_and_null_on_the_cpu(monkeypatch):
+    """v1.1's free memory (owner, 2026-12-31) is `runtime.memory.free_memory`: NVML's free
+    device memory on CUDA, null with the reason on the CPU, on every system; no macOS tool is run.
+    Before, the conditions read macOS's `memory_pressure`, and null "outside macOS"."""
+    from equipoise.runtime import memory
+
+    def refused(*args, **kwargs):
+        raise AssertionError("a tool was run to read the free memory")
+
+    monkeypatch.setattr(subprocess, "run", refused)
     found = latency_module.conditions(CPU, 1, 1, "float32", None)
-    assert found.free_memory_bytes is None and "outside macOS" in found.free_memory_reason
+    assert found.free_memory_bytes is None
+    assert found.free_memory_reason == "read on CUDA only, not on cpu"
+    reading = {"total_bytes": 24, "free_bytes": 20, "used_bytes": 4, "unread": {}, "reason": None}
+    monkeypatch.setattr(memory.nvml, "memory", lambda index: {**reading, "index": index})
+    assert memory.free_memory("cuda:2") == {**reading, "index": 2}
+    assert memory.free_memory(torch.device("cuda"))["index"] == 0
+    assert latency_module.free_memory is memory.free_memory
+
+
+def test_v1_1_times_and_measures_memory_on_the_cpu_and_cuda_only():
+    """A device whose queue nothing waits for would give a wrong time silently: v1.1's timing
+    refuses MPS (owner, 2026-12-31); before, it synchronized MPS."""
+    with pytest.raises(ValueError, match="CPU and CUDA only"):
+        latency_module.synchronize(torch.device("mps"))
+    with pytest.raises(ValueError, match="CPU and CUDA only"):
+        memory_snapshot(torch.device("mps"))
 
 
 class CountingSampler(AutoregressiveSampler):
@@ -131,20 +156,6 @@ def test_c6_times_generation_only_and_the_own_score_apart():
     assert scored.measure == "own_score" and sampler.calls["own_score"] == 4
     assert scored.conditions.temperature is None
     assert scored.largest_memory.process_max_rss_bytes > 0
-
-
-@pytest.mark.mps
-@pytest.mark.skipif(not torch.backends.mps.is_available(), reason="MPS backend not available")
-def test_latency_and_a_memory_snapshot_on_mps():
-    device = torch.device("mps")
-    sampler = small_sampler(device)
-    result = time_to_first_character(
-        sampler, torch.tensor([1, 2]), 2, 1, temperature=1.0, warmup=1, repeats=3, seed=0,
-        device=device, precision="float32",
-    )  # fmt: skip
-    assert result.conditions.device == "mps" and result.median_seconds > 0
-    memory = memory_snapshot(device)
-    assert memory.tensor_allocated_bytes > 0 and memory.driver_allocated_bytes > 0
 
 
 @pytest.mark.cuda

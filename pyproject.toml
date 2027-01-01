@@ -34,10 +34,6 @@ dependencies = ["torch==2.15.0", "numpy==2.5.5", "matplotlib==3.11.2"]
 
 [project.optional-dependencies]
 dev = ["pytest==9.2.0", "ruff==0.17.5"]
-# The chip energy of item 23 (option 3, docs/method.md section 26.11): the IOReport energy counters
-# of Apple silicon, read without elevated rights; used only by tools/energy.py, imported lazily,
-# so that the package and the other tools run without it.
-energy = ["zeus-apple-silicon==1.1.0"]
 # CUDA (docs/method.md section 26.12): NVML's readings of the GPU (the stamp, the thermal state)
 # through nvidia-ml-py, imported lazily by equipoise/runtime/nvml.py, and the GPU's energy from
 # NVML's cumulative counter through Zeus, imported lazily by tools/energy.py. requirements-cuda.txt

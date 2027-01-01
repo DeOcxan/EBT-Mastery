@@ -14,8 +14,11 @@ choice.json. Exit 0 if a setting is chosen, 2 if nothing fits, 1 on any failure 
 
 import argparse
 import json
+import re
 import shlex
+import subprocess
 import sys
+import time
 from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,16 +26,13 @@ from typing import Any
 
 from equipoise.experiments.cli import require_repository_root
 from tools.measurement import (
-    HIGH_WATERMARK_RATIO,
-    LOW_WATERMARK_RATIO,
     OUT_OF_MEMORY,
     OVER_TIME,
     TIMEOUT,
     DoesNotFit,
-    free_memory,
+    child_environment,
     key,
     log,
-    measurement_environment,
     read_lines,
     run_measurement,
 )
@@ -48,6 +48,10 @@ Apple M5 Mac with 16 GB (method.md section 18.7). Later versions record their ow
 CONFIGS, FINALS, SAMPLE_STEPS = 4, 5, 500
 """Search configurations per model, final runs per model, characters per generated sample."""
 MEMORY_FRACTION = 0.75
+HIGH_WATERMARK_RATIO, LOW_WATERMARK_RATIO = "1.0", "0.8"
+"""The MPS memory limits of v1.0's measurements (method.md section 18.7): with the high ratio
+1.0, an allocation beyond the recommended working set raises an out of memory instead of
+swapping."""
 VALIDATIONS = 10
 """Validation evaluations per training run: one every `train_steps // VALIDATIONS` steps
 (method.md section 18.7)."""
@@ -380,6 +384,40 @@ def section(
 def read_failed(path: Path) -> dict[str, str]:
     """Key and reason of every line of oom.jsonl; lines without a reason are out of memory."""
     return {r["key"]: r.get("reason", OUT_OF_MEMORY) for r in read_lines(path)}
+
+
+def free_memory() -> dict[str, Any]:
+    """Free memory from `memory_pressure` and `sysctl` (macOS), with the date and the load."""
+    pressure = subprocess.run(["memory_pressure"], capture_output=True, text=True).stdout
+    percent = int(re.search(r"free percentage: (\d+)%", pressure).group(1))
+    total = int(
+        subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True).stdout
+    )
+    load = subprocess.run(["sysctl", "-n", "vm.loadavg"], capture_output=True, text=True).stdout
+    total_gib = total / 2**30
+    return {
+        "date": time.strftime("%Y-%m-%d"),
+        "free_percent": percent,
+        "total_gib": total_gib,
+        "free_gib": percent / 100 * total_gib,
+        "loadavg": load.strip(),
+    }
+
+
+def measurement_environment(high_watermark_ratio: str, low_watermark_ratio: str) -> dict:
+    """The environment of a measured process (`tools.measurement.child_environment`) with both
+    MPS watermark ratios set together. ValueError if the low ratio exceeds the high one, which
+    PyTorch refuses only when the process first allocates on MPS."""
+    if not 0 <= float(low_watermark_ratio) <= float(high_watermark_ratio):
+        raise ValueError(
+            f"the low watermark ratio {low_watermark_ratio} must lie in [0, the high ratio "
+            f"{high_watermark_ratio}]"
+        )
+    return dict(
+        child_environment(),
+        PYTORCH_MPS_HIGH_WATERMARK_RATIO=high_watermark_ratio,
+        PYTORCH_MPS_LOW_WATERMARK_RATIO=low_watermark_ratio,
+    )
 
 
 class Parser(argparse.ArgumentParser):

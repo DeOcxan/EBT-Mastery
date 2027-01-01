@@ -10,9 +10,6 @@ loaded here for evaluation (`load_mark`).
 
 import dataclasses
 import json
-import platform
-import subprocess
-import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -28,7 +25,12 @@ from equipoise.experiments.runner import status
 from equipoise.experiments.units import Deadline, progress_line
 from equipoise.metrics.likelihood import block_bits
 from equipoise.results import environment
-from equipoise.runtime.device import device_settings, platform_identity, require_configured
+from equipoise.runtime.device import (
+    cpu_model,
+    device_settings,
+    platform_identity,
+    require_configured,
+)
 from equipoise.runtime.memory import memory_size, memory_snapshot, start_peak
 from equipoise.runtime.seeding import make_generator, run_seeds, seed_everything
 from equipoise.tasks.characters import Vocabulary, evaluation_windows
@@ -348,17 +350,6 @@ class StageContext:
         )
 
 
-def machine_name() -> str:
-    """The processor's name (on macOS its brand, such as "Apple M5"), else its architecture."""
-    if sys.platform == "darwin":
-        found = subprocess.run(
-            ["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True
-        ).stdout.strip()
-        if found:
-            return found
-    return platform.processor() or platform.machine()
-
-
 def run_wall_seconds(directory: Path) -> float | None:
     """The wall-clock seconds of the run in `directory`: the last wall time its log records,
     cumulative across resumptions (`training/log.py`); None for a run without a timed record."""
@@ -372,12 +363,12 @@ def run_wall_seconds(directory: Path) -> float | None:
 
 def runtime(device: torch.device, wall_seconds) -> dict:
     """The runtime field of a run's record: the environment (`results.environment`: Python,
-    torch, NumPy and the OS), the machine, the device and its configuration
-    (`device.device_settings`: on CUDA the deterministic and strict-float32 settings, the GPU,
-    the driver, CUDA and cuDNN versions and the power limit), and the wall-clock seconds (ML
-    Reproducibility Checklist, Pineau et al. 2021: the computing infrastructure and the average
-    runtime of each result)."""
-    return {**environment(), "machine": machine_name(), "device": str(device),
+    torch, NumPy and the OS), the machine (`device.cpu_model`), the device and its configuration
+    (`device.device_settings`: the host's CPU and, on CUDA, the deterministic and strict-float32
+    settings, the GPU, the driver, CUDA and cuDNN versions and the power limit), and the wall-clock
+    seconds (ML Reproducibility Checklist, Pineau et al. 2021: the computing infrastructure and the
+    average runtime of each result)."""
+    return {**environment(), "machine": cpu_model(), "device": str(device),
             "device_settings": device_settings(device),
             "wall_seconds": wall_seconds}  # fmt: skip
 

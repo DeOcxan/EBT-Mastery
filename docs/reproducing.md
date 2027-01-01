@@ -38,23 +38,26 @@ pip install --no-deps -e .
 `requirements.txt` pins every package, including the dependencies of the dependencies. Both
 blocks install the package `equipoise` (`src/equipoise`) in editable mode (`-e`). `pyproject.toml`
 lists torch, numpy and matplotlib at the pinned versions, and `pip install -e '.[dev]'` adds pytest
-and ruff. The energy measurement of item 23 (method.md section 26.11) needs the optional extra
-`energy`, zeus-apple-silicon 1.1.0 (`pip install -e '.[energy]'`, or `pip install
-zeus-apple-silicon==1.1.0`); without it the chip's energy is recorded as null with the reason.
-On an NVIDIA GPU, the extra `cuda` (nvidia-ml-py 13.615.71 for NVML's readings, Zeus 0.17.0 for
+and ruff. On an NVIDIA GPU, the extra `cuda` (nvidia-ml-py 13.615.71 for NVML's readings, Zeus 0.17.0 for
 the GPU's energy counter) and the CUDA build of torch are installed from `requirements-cuda.txt`,
 which pins them with Zeus's dependencies for Linux x86_64 ([Running v1.1 on an NVIDIA GPU
 (RunPod)](#running-v11-on-an-nvidia-gpu-runpod)); without nvidia-ml-py the NVML figures are null
-with the reason.
+with the reason; the energy measurement of item 23 (method.md section 26.11) reads the GPU's
+energy counter through it.
 
 The checkpoints are read from and written to directories relative to the working directory
 ([How the experiments treat existing files](#how-the-experiments-treat-existing-files)), so an
-editable and a non-editable install (`pip install .`) write to the same place. Pytest puts `src`
-first on the path (`pythonpath` in `pyproject.toml`), so the tests import the repository's source
-even when continuous integration installs the package without `-e`. The v1.0 experiments take
+editable and a non-editable install (`pip install .`) write to the same place. Install it
+editable, as continuous integration does: pytest puts `src` first on the path (`pythonpath` in
+`pyproject.toml`), but a tool a test starts in a child process (`python -m tools...`) imports the
+installed `equipoise`, and the tools take its location as the repository's
+(`tools/tool_fingerprint.py`): with a non-editable install they refuse ("is not a module of
+tools/"). The v1.0 experiments take
 `--device mps` and `--device cpu` only, and on Linux every v1.0 command uses `--device cpu`. The
-v1.1 text8 experiments and the Stage 1 measurements also take `--device cuda`, on an NVIDIA GPU
-with the CUDA environment of `requirements-cuda.txt` ([Running v1.1 on an NVIDIA GPU
+v1.1 text8 experiments and the Stage 1 measurements take `--device cuda` and `--device cpu` only:
+v1.1 runs on CUDA (owner, 2026-12-31), on an NVIDIA GPU with the CUDA environment of
+`requirements-cuda.txt`, and the CPU serves the tests and the computations that do not depend on
+the machine ([Running v1.1 on an NVIDIA GPU
 (RunPod)](#running-v11-on-an-nvidia-gpu-runpod); method.md section 26.12).
 
 Package name and version. The distribution is named `equipoise-lm` and the import package
@@ -446,14 +449,14 @@ pilot (M12 read the test split's text only, with no model, for item 8's floors).
 report the pilot wrote (by default `results/v1.1-stage1/<date>/full/pilot.json`):
 
 ```sh
-python -u -m equipoise.experiments.text8_lm --stage tune --tier full --device mps --max-hours 7
-python -u -m equipoise.experiments.text8_pilot --stage pilot --tier full --device mps --max-hours 7 --sealed ../equipoise-pilot
+python -u -m equipoise.experiments.text8_lm --stage tune --tier full --device cuda --max-hours 7
+python -u -m equipoise.experiments.text8_pilot --stage pilot --tier full --device cuda --max-hours 7 --sealed ../equipoise-pilot
 P=results/v1.1-stage1/<date>/full/pilot.json   # the pilot's pooled report
-python -u -m equipoise.experiments.text8_lm --stage final --tier full --device mps --max-hours 7 --pilot-report "$P"
-python -u -m equipoise.experiments.text8_lm --stage warmup-robustness --tier full --device mps --max-hours 7 --pilot-report "$P"
-python -u -m equipoise.experiments.text8_lm --stage c5 --tier full --device mps --max-hours 7 --pilot-report "$P"
-python -u -m equipoise.experiments.text8_lm --stage c7 --tier full --device mps --max-hours 7 --pilot-report "$P"
-python -u -m equipoise.experiments.text8_lm --stage w5 --tier full --device mps --max-hours 7 --pilot-report "$P"
+python -u -m equipoise.experiments.text8_lm --stage final --tier full --device cuda --max-hours 7 --pilot-report "$P"
+python -u -m equipoise.experiments.text8_lm --stage warmup-robustness --tier full --device cuda --max-hours 7 --pilot-report "$P"
+python -u -m equipoise.experiments.text8_lm --stage c5 --tier full --device cuda --max-hours 7 --pilot-report "$P"
+python -u -m equipoise.experiments.text8_lm --stage c7 --tier full --device cuda --max-hours 7 --pilot-report "$P"
+python -u -m equipoise.experiments.text8_lm --stage w5 --tier full --device cuda --max-hours 7 --pilot-report "$P"
 ```
 
 ### The protocol data files
@@ -500,12 +503,12 @@ The evaluation stages read the cooled-down checkpoints of `final` and need it co
 seeds and marks they evaluate; `c6` also needs `c2` complete for the same checkpoints:
 
 ```sh
-python -u -m equipoise.experiments.text8_eval --stage c2 --tier full --device mps --max-hours 7 --pilot-report "$P"
-python -u -m equipoise.experiments.text8_eval --stage c3 --tier full --device mps --max-hours 7 --pilot-report "$P"
-python -u -m equipoise.experiments.text8_eval --stage c4 --tier full --device mps --max-hours 7 --pilot-report "$P"
-python -u -m equipoise.experiments.text8_eval --stage t25 --tier full --device mps --max-hours 7 --pilot-report "$P"
-python -u -m equipoise.experiments.text8_eval --stage step-sweep --tier full --device mps --max-hours 7 --pilot-report "$P"
-python -u -m equipoise.experiments.text8_eval --stage c6 --tier full --device mps --max-hours 7 --pilot-report "$P"
+python -u -m equipoise.experiments.text8_eval --stage c2 --tier full --device cuda --max-hours 7 --pilot-report "$P"
+python -u -m equipoise.experiments.text8_eval --stage c3 --tier full --device cuda --max-hours 7 --pilot-report "$P"
+python -u -m equipoise.experiments.text8_eval --stage c4 --tier full --device cuda --max-hours 7 --pilot-report "$P"
+python -u -m equipoise.experiments.text8_eval --stage t25 --tier full --device cuda --max-hours 7 --pilot-report "$P"
+python -u -m equipoise.experiments.text8_eval --stage step-sweep --tier full --device cuda --max-hours 7 --pilot-report "$P"
+python -u -m equipoise.experiments.text8_eval --stage c6 --tier full --device cuda --max-hours 7 --pilot-report "$P"
 ```
 
 `c6` measures latency: run it on an idle machine, with no other process running (design.md
@@ -577,29 +580,34 @@ they can hold the paths of the machine they ran on.
 
 The computations, M5, M11 and M12 (`metric-choice`), whose results do not depend on the
 machine, are in `results/v1.1-stage1/2026-11-29/`, the one Stage 1 directory of the repository
-(owner, 2026-11-30). The timing measurements, M1, M6, M7, M8 and M10, with M1b, which reads M1's
-records, were made on the Apple M5 machine under the unit rule below ("The timing units") into
-`results/v1.1-stage1/2026-11-30/` until 3 December 2026. That directory was archived out of the
-repository, whole, on 2026-12-03 (owner, 2026-12-03): v1.1 runs on RunPod's RTX 4090s, and its
-Stage 1 timings are measured on the pod, into a Stage 1 directory of their own ([Running v1.1
-on an NVIDIA GPU (RunPod)](#running-v11-on-an-nvidia-gpu-runpod)), with `--device cuda`. `D` in
-the table is the directory of each measurement's kind. The units as they ran on the Mac, in
-this order, from the repository root:
+(owner, 2026-11-30). The timing measurements, M1, M6, M7 and the energy check, with M1b, which
+reads M1's records, are made on CUDA only (owner, 2026-12-31; method.md section 26.12): the Mac's
+timing records were archived out of the repository on 2026-12-03 (below, "The timing units"),
+and every piece of code that measured on macOS was removed on 2026-12-31. They run on a RunPod RTX
+4090 into a Stage 1 directory of their own ([Running v1.1 on an NVIDIA GPU
+(RunPod)](#running-v11-on-an-nvidia-gpu-runpod)). `D` below is the directory of each
+measurement's kind; every command runs from the repository root:
 
-| Unit | Measurement | Command | Machine time |
-|---|---|---|---|
-| 1 | M1: step time, peak memory and FLOPs per step, one process per setting (80 settings: 64 at context 256, 16 at 128 for 256 × 6), the evaluation timed once per family, size and micro-batch, each with v1.0's MPS limits (`--high-watermark-ratio 1.0`, `--low-watermark-ratio 0.8`, so that memory exhaustion raises instead of swapping); an out of memory is recorded in `oom.jsonl` as a result; each invocation starts with a heat soak of 10 to 30 minutes and each setting reaches its own steady state first (method.md section 26.10) | `python -u -m tools.v11_budget measure D --device mps --max-hours 7 --settle-load 1.5` | 30 to 70 min per run (about 11 min before 2 December 2026, before the heat soak and the steady states) |
-| 1, then their own units | M6 and M7: latency repeatability (ten timings of 200 calls, each after its setting's steady state, at 240 settings) and the generation cost per character at the sample lengths 64 and 256 (`--lengths`), untrained models of 256 × 6 and 384 × 6, measured in a child process started with M1's MPS limits; in a timing unit that measures M1 they get the time M1 and its repeat leave within the unit's hours, and the same command continues them in one or more timing units of their own | `python -u -m tools.v11_budget latency D --device mps --max-hours 7 --settle-load 1.5` | 5 to 11 h in all |
-| after 1 | M1b: the cost of every feasible choice in hours and in units (the option grids are arguments; see `--help`) | `python -m tools.v11_budget project D` | minutes |
-| 2 | M5: the analytic FLOPs against FlopCounterMode at the M1 sizes, on the CPU in float64 | `python -u -m tools.v11_budget flops D --max-hours 7` | under 1 h |
-| 2 | M8: the span index on 90 000 000 random characters | `python -u -m tools.v11_budget span-index D` | under 1 h |
-| 2 | M10: the W1 suite on the CPU and on MPS, its wall time | `(time pytest -m "w1 and not mps" --durations=10; time pytest -m "w1 and mps" --durations=10) > D/w1.txt 2>&1` | under 1 h |
-| 2 | M11: the representativeness of the C5 prefixes (sizes as arguments, item 5) | `python -u -m tools.v11_budget prefixes D --sizes 1000000 10000000 --max-hours 7` | under 1 h |
-| 2 | M12: the evidence for item 8's metric parameters (the n-gram order, NCD, the judge's order; a computation, not a timing) | `python -u -m tools.v11_budget metric-choice D --max-hours 7` | about 1 h |
-| any | M9: energy measurement without elevated rights, checked by hand (done 2026-12-02: `powermetrics` needs the superuser; zeus-apple-silicon's chip counters and the power telemetry of `ioreg -rw0 -c AppleSmartBattery` do not; method.md section 26.11) | — | minutes |
-| first in a timing unit that measures M1, on the platform the timings are made on | The energy check of item 23: idle 5 min, load 10 min (the heat soak's workload), idle 5 min, the chip's energy against the system's, four checks reported (method.md section 26.11) | `python -u -m tools.v11_budget energy-check D --device mps --settle-load 1.5` | 20 to 35 min |
+| Measurement | Command | Machine time |
+|---|---|---|
+| The energy check of item 23: idle 5 min, load 10 min (the heat soak's workload), idle 5 min, the GPU's energy counter, two checks (method.md section 26.11); first, before M1 | `python -u -m tools.v11_budget energy-check D --device cuda` | 20 to 35 min |
+| M1: step time, peak memory and FLOPs per step, one process per setting (80 settings: 64 at context 256, 16 at 128 for 256 × 6), the evaluation timed once per family, size and micro-batch; an out of memory is recorded in `oom.jsonl` as a result; each invocation starts with a heat soak of 10 to 30 minutes and each setting reaches its own steady state first (method.md section 26.10) | `python -u -m tools.v11_budget measure D --device cuda --max-hours 7` | see the benchmark below |
+| M6 and M7: latency repeatability (ten timings of 200 calls, each after its setting's steady state, at 240 settings) and the generation cost per character at the sample lengths 64 and 256 (`--lengths`), untrained models of 256 × 6 and 384 × 6, measured in a child process; `--pricing` times each setting once, for M1b, into a directory of its own | `python -u -m tools.v11_budget latency D --device cuda --max-hours 7` | see the benchmark below |
+| M1b: the cost of every feasible choice in hours and dollars (the option grids are arguments; see `--help`) | `python -m tools.v11_budget project D --dollars-per-hour PRICE` | minutes |
+| M5: the analytic FLOPs against FlopCounterMode at the M1 sizes, on the CPU in float64 | `python -u -m tools.v11_budget flops D --max-hours 7` | under 1 h |
+| M8: the span index on 90 000 000 random characters | `python -u -m tools.v11_budget span-index D` | under 1 h |
+| M10: the W1 suite on the CPU and on CUDA, its wall time | `(time pytest -m "w1 and not mps and not cuda" --durations=10; time pytest -m "w1 and cuda" --durations=10) > D/w1.txt 2>&1` | under 1 h |
+| M11: the representativeness of the C5 prefixes (sizes as arguments, item 5) | `python -u -m tools.v11_budget prefixes D --sizes 1000000 10000000 --max-hours 7` | under 1 h |
+| M12: the evidence for item 8's metric parameters (the n-gram order, NCD, the judge's order; a computation, not a timing) | `python -u -m tools.v11_budget metric-choice D --max-hours 7` | about 1 h |
 
 ### The timing units
+
+This section is the history of the timing units that ran on the Apple M5 machine until 3
+December 2026; their records were archived on that day, and their commands are not run again:
+the code that read macOS's free memory, its thermal pressure level, the MPS memory limits and
+the Mac's energy telemetry was removed on 31 December 2026 (owner; CHANGELOG.md). The rules it
+records that carry over to CUDA (the wait for an idle device, the heat soak, the steady state,
+the repeat of M1 and `compare-m1`) are stated for CUDA in method.md sections 26.10 and 26.12.
 
 **The first unit's timings are discarded (owner, 2026-11-30).** The first unit (29 November
 2026) ran on a machine a week without reboot. A repeat of M1 after a reboot, on 30 November, was
@@ -683,17 +691,17 @@ holds only `command.json`; the unit of 3 December then measured M1 twice from sc
 and a new repeat directory outside the repository, then M6 and M7 from scratch in `D` (below,
 "The state on 3 December 2026").
 
-**The unit rule (owner, 2026-11-30; threshold 2026-12-01; thermal steady state 2026-12-02).**
-Every timing unit:
+**The unit rule (owner, 2026-11-30; threshold 2026-12-01; thermal steady state 2026-12-02), as it
+held on the Mac.** Every timing unit on the Mac:
 
 - starts after a reboot of the machine, with nothing else running;
 - waits for a settled machine: before the first setting of an invocation, `measure` and
   `latency` wait until the 1-minute load average is at or below `--settle-load`, reading it every
   30 s, for at most `--settle-minutes` (default 15); when the time runs out they start anyway.
   The time waited, the threshold, the load at the start and whether it settled are recorded in
-  the invocation in `D/command.json` (`settle`). No other subcommand waits. The threshold is 1.5
-  (owner, 2026-12-01), the default of `--settle-load`, and given explicitly as well on every
-  `measure` and `latency` of the commands below. 1.5 lies above the
+  the invocation in `D/command.json` (`settle`). No other subcommand waited. The threshold was
+  1.5 (owner, 2026-12-01), the default of `--settle-load`, and was given explicitly as well on
+  every `measure` and `latency` of the Mac's commands. 1.5 lay above the
   measured idle load of this machine after a reboot (0.5 to 1.3) and below the loads at which
   the two M1 runs of 30 November disagreed (about 2.5); the earlier 3.0 came from an "idle" load
   of 2.2 to 2.5 measured while the machine was in use. A threshold the idle machine never
@@ -706,9 +714,10 @@ Every timing unit:
   state, its `check` command warning when the standard deviation exceeds 10% of the mean
   ([pyperf, "Commands"](https://pyperf.readthedocs.io/en/latest/cli.html)). pyperf sets no
   load-average threshold; 1.5 is this project's convention, from the measurement above;
-- measures in a stated thermal steady state (owner, 2026-12-02; method.md section 26.10): every
-  timed setting of `measure` and `latency` records the thermal pressure level (0 nominal to 4
-  sleeping) at its start and end in its conditions, and runs its own workload until the
+- measured in a stated thermal steady state (owner, 2026-12-02; method.md section 26.10): every
+  timed setting of `measure` and `latency` recorded the Mac's thermal pressure level (0 nominal
+  to 4 sleeping; its reader was removed on 31 December 2026; on CUDA NVML's reading takes its
+  place) at its start and end in its conditions, and ran its own workload until the
   coefficient of variation of its last 10 iterations is below 0.02, for at most 30, before its
   timed calls ([Georges et al. 2007](https://doi.org/10.1145/1297027.1297033), section 4.2, with
   k = 10 and 0.02 from their section 6.2.2; the cap of 30 is this project's, after the 30
@@ -718,9 +727,10 @@ Every timing unit:
   grid that fits in memory trains for at least 10 minutes and then until the medians of two
   consecutive 1-minute windows differ by less than 1%, for at most 30 minutes, recorded with its
   per-minute curve in `D/command.json` (`heat_soak`). The 10 minutes, the 1% and the 30 minutes
-  are this project's conventions, anchored to the 7 minutes the thermal pressure level took to
-  reach heavy under M1's load on 2 December. `latency` has no heat soak: generation did not heat
-  the machine;
+  are this project's conventions, anchored to the 7 minutes the Mac's thermal pressure level
+  took to reach heavy under M1's load on 2 December; the heat soak and the steady state carry
+  over to CUDA unchanged (method.md section 26.10). `latency` has no heat soak: generation did not
+  heat the machine;
 - reads its standard input from /dev/null, runs under `nohup` and is disowned, so that closing
   the terminal is safe: the unit goes on (under `nohup` the tools keep SIGHUP ignored);
 - a timing unit that measures M1 runs it twice in a row, the second run into a directory outside
@@ -747,10 +757,9 @@ timing of the Mac is a result of v1.1, the M1 accepted above among them. Stage 1
 M6, M7 and the energy check, are measured on the pod; M5 and M12, in
 `results/v1.1-stage1/2026-11-29/`, are computations that do not depend on the machine and stay.
 
-The units ran from the repository root, with the virtual environment active, after a reboot,
-under `nohup caffeinate -i` with /dev/null as the standard input; each was preceded by a dry run
-of the same command with `--dry-run` on each subcommand into a scratch directory outside the
-repository (owner, 2026-11-30), to test the whole launch path, as the ML Test Score asks that
+Every timing invocation is preceded by a dry run of the same command with `--dry-run` on each
+subcommand into a scratch directory outside the repository (owner, 2026-11-30), to test the
+whole launch path, as the ML Test Score asks that
 the full pipeline be integration-tested
 ([Breck et al. 2017](https://research.google/pubs/the-ml-test-score-a-rubric-for-ml-production-readiness-and-technical-debt-reduction/),
 test Infra 3) and as PyTorch Lightning's
@@ -764,8 +773,10 @@ micro-batch with the autoregressive model and the EBT at the first k (2 settings
 Stop a unit with `pkill -TERM -f 'tools.v11_budget (measure|latency) '`: SIGTERM ends each tool
 as Ctrl-C does, its measuring process killed first, and the same command resumes it. Before a
 rerun, check that no measurement is still running: `pgrep -fl tools.v11_budget` must print
-nothing. A measuring process whose tool is gone ends itself (`tools/measurement.py`). A resume
-with other watermark ratios than `D/memory.json` records is refused.
+nothing. A measuring process whose tool is gone ends itself, even while it is still importing
+(`tools/measured_child.py`: on Linux the kernel's parent-death signal, `prctl(PR_SET_PDEATHSIG)`;
+everywhere a check of its parent). A resume on another device type than `D/memory.json` records
+is refused.
 
 Then items 2, 5, 6 and 7 are fixed, with the texts of items 1 and 29 to 31; then `tune`; then
 the pilot (M2 with M3 and M4, the commands of "The v1.1 runs on text8"), 2 to 3 units, and
@@ -799,10 +810,10 @@ and no verdict.
 
 ## Running v1.1 on an NVIDIA GPU (RunPod)
 
-v1.1's training at the size of item 2 is planned on rented NVIDIA GeForce RTX 4090s on RunPod's
-Community Cloud, decided after a benchmark there of about 1.5 to 3 hours of a pod, setup and
-tests included (owner, 2026-12-03; method.md section 26.12). v1.1 then runs wholly on that GPU
-model, and every timing and energy measurement of v1.1 is made again on it: results are not
+v1.1's training at the size of item 2 is planned on rented NVIDIA GeForce RTX 4090s on RunPod,
+after a benchmark of about 1.5 to 3 hours of a pod, setup and tests included (owner, 2026-12-03;
+method.md section 26.12); which of RunPod's clouds the training runs on is decided after the
+benchmark (owner, 2026-12-31). v1.1 then runs wholly on that GPU model, and every timing and energy measurement of v1.1 is made again on it: results are not
 guaranteed reproducible across platforms, so none is compared across them. Runs may move from
 one RTX 4090 host to another (owner, 2026-12-03): the identity a record must share to be reused
 or resumed is the GPU model, its SM count and architecture, the CUDA and cuDNN versions torch
@@ -812,11 +823,78 @@ the GPU's UUID and the driver are recorded, never compared (method.md section 26
 on the CPU and MPS. The v1.1 code goes to the pod on the branch `v1.1-dev` (owner, 2026-12-03),
 which must exist on GitHub before a pod is rented; every record carries the code fingerprint of
 the code that wrote it, which is its provenance, and the commit is logged beside the results
-(`git-head.txt`). Nothing below has been run yet; the times are estimates.
+(`git-head.txt`). The setup, the data, ruff and the CUDA suite were run on a pod on 31 December
+2026 (below); the benchmark itself has not run yet, and its times are estimates.
 
-**The pod.** One RTX 4090 (24 GB), on-demand, on Community Cloud (owner, 2026-12-03: a pod that
-is lost costs a rerun from the last resumable point, the results being copied off after every
-series). Deploy it from RunPod's PyTorch template on
+**Linux CI is the gate (owner, 2026-12-31).** v1.1 runs on Linux, and the Mac is not that
+platform: a test that passes on macOS can fail on Linux (on the pod of 31 December 2026, 26 tests
+of the CPU suite failed that passed on the Mac). Continuous integration
+(`.github/workflows/ci.yml`) therefore runs on Linux x86_64 with Python 3.12, on every push to
+`main` and to `v1.1-dev`, the branch the pod clones, on pull requests, and by hand
+(`workflow_dispatch`). A pod is rented only for a commit whose CI run is green, and it runs
+exactly that commit: copy the commit SHA of a green run of the push event on `v1.1-dev` from
+GitHub's Actions page, never of a pull-request run, which tests a merge commit ("`GITHUB_SHA` for
+this event is the last merge commit of the pull request merge branch", while for `push` it is the
+"Tip commit pushed to the ref": GitHub Docs, "Events that trigger workflows",
+<https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows>),
+and give it to the setup block below, which checks it out and refuses any other. The CPU suite
+does not run on the pod: on the RTX 4090 host of 31 December 2026 it took 54 minutes of paid GPU
+time (1289 passed), and it checks nothing that needs the GPU; CI runs it on the same commit. The
+pod runs the CUDA suite and the dry run, the parts that need the GPU.
+
+The workflow follows the Scientific Python Development Guide, "GitHub Actions: Intro"
+(<https://learn.scientific-python.org/development/guides/gha-basic>; owner, 2027-01-01):
+
+- Triggers: pull requests and pushes to `main`, plus `v1.1-dev` ("This will run on all pull
+  requests, or pushes to main. If you use a develop branch, you probably will want to include
+  that", section "Header", GH101), and `workflow_dispatch`, to start a run by hand.
+- One run per branch or pull request: a concurrency group per workflow and ref, with
+  `cancel-in-progress: true` ("you can ensure only one run per PR/branch happens at a time",
+  "cancelling the old run when a new one starts", GH102). A push to `v1.1-dev` cancels the
+  older run still going on it; a cancelled run is not green, and the pod takes the SHA of the
+  latest green run, so it loses nothing.
+- Two jobs, in parallel, each with its own status (sections "Prek / Pre-commit" and "Unit
+  tests"): `lint` runs `ruff check .` and `ruff format --check .` with ruff alone, installed at
+  the version `requirements.txt` pins (`pip install -c requirements.txt ruff`), so that the
+  version has one definition and the job needs no torch; `tests` runs `pytest -rs`. There is no
+  combined pass job, which serves auto-merge, not used here, and no task runner ("You do not need
+  to use nox for linting on CI, or often even for testing on CI", the guide's "Task runners",
+  <https://learn.scientific-python.org/development/guides/tasks>), and no Python matrix: Python
+  3.12 is the protocol's one version.
+- `tests` installs the CPU build of torch 2.15.0 first, from PyTorch's CPU index with
+  `--no-deps`, then `requirements.txt`: on Linux x86_64 the torch 2.15.0 of PyPI is the CUDA 13.2
+  build, whose dependencies pin the CUDA libraries (`requirements-cuda.txt`, from
+  <https://pypi.org/pypi/torch/2.15.0/json>), which the CPU suite does not use. It then installs
+  the package in editable mode, as this document does: the tests that start a tool in a child
+  process (`python -m tools...`) import the repository's `equipoise`, whose location the tools'
+  code fingerprint takes as the repository (`tools/tool_fingerprint.py`).
+- text8 is downloaded by `python -m tools.download_text8`, its size and SHA-256 checked, so that
+  the tests that need `data/text8` run instead of skipping; the other data sets are not
+  downloaded. The extracted file is cached between runs with `actions/cache`, keyed on
+  `hashFiles('src/equipoise/tasks/text8.py')` ("Returns a single hash for the set of files that
+  matches the `path` pattern", GitHub Docs, "Expressions", `hashFiles`,
+  <https://docs.github.com/en/actions/reference/workflows-and-actions/expressions>). That file
+  holds the expected SHA-256 (`TEXT8_SHA256`), so a change of the expected data changes the key.
+  On a cache hit the same tool checks the cached file (its length, symbols and SHA-256) without
+  downloading anything, so an unreachable download site does not turn the gate red or hold it
+  until its time limit ("Multiple workflow runs in a repository can share caches", and entries
+  "not accessed in over 7 days" are removed: GitHub Docs, "Dependency caching reference",
+  <https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching>).
+- `tests` stops after 150 minutes (`timeout-minutes`); without it a hung job runs 6 hours ("The
+  maximum number of minutes to let a job run before GitHub automatically cancels it. Default:
+  360", GitHub Docs, "Workflow syntax for GitHub Actions", `jobs.<job_id>.timeout-minutes`,
+  <https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax>). The CPU suite took 54 minutes on the pod's AMD EPYC 7282
+  (2026-12-31), 29 to 52 minutes in a Linux container without text8, and 98 minutes in one with
+  text8 on a machine under other load (2027-01-01); 150 leaves room for the text8 tests.
+
+**The pod.** One RTX 4090 (24 GB), on-demand. Which cloud the training runs on is decided after
+the benchmark (owner, 2026-12-31). On 30 and 31 December 2026 several Community Cloud RTX 4090
+hosts with the driver 595.112.07 failed `cuInit` with CUDA_ERROR_UNKNOWN (999), even through the
+host's own libcuda, so no CUDA program could run on them. The host on which the setup, ruff and
+the CUDA suite then ran, on 31 December 2026, was a Secure Cloud RTX 4090 (driver 595.112.13, AMD
+EPYC 7282; owner, 2026-12-31); the benchmark has not run on any host yet. A pod that is lost costs a rerun
+from the last resumable point, the results being copied off after every series (owner,
+2026-12-03). Deploy it from RunPod's PyTorch template on
 Ubuntu 24.04 with CUDA 13 (the image's own PyTorch is not used: the project installs its pinned
 torch into a virtual environment), filtered by CUDA version 13.2 or later, with a volume disk
 of 40 GB mounted at `/workspace`, its default. 40 GB holds, with room to spare, the virtual
@@ -835,8 +913,9 @@ that its cache does not fill the container disk.
   pod is terminated.
 - Price: the RTX 4090 is listed at $0.34 per hour on Community Cloud, on-demand
   (<https://www.runpod.io/gpu-models/rtx-4090>, "Community Cloud $/hr" 0.34, "On-demand, per
-  GPU hour", the page "Updated August 27, 2026"; read again on 2026-12-03); "Pods are billed by
-  the second for compute and storage" (<https://docs.runpod.io/pods/pricing>). The volume disk
+  GPU hour", the page "Updated August 27, 2026"; read again on 2026-12-03), and at $0.89 per hour
+  on Secure Cloud, on-demand (same page, "Secure Cloud $/hr" 0.89, read on 2027-01-01); "Pods
+  are billed by the second for compute and storage" (<https://docs.runpod.io/pods/pricing>). The volume disk
   costs "$0.10/GB/month" while the pod runs and $0.20 per GB per month while it is stopped (same
   page): 40 GB cost $4.00 per month, about $0.006 per hour, while the pod exists; the container
   disk costs $0.10 per GB per month while the pod runs and nothing while it is stopped.
@@ -853,11 +932,20 @@ that its cache does not fill the container disk.
   GPU's UUID and the driver (method.md section 26.12), so a move to another host shows in the
   records.
 
-**The driver.** Before installing anything, read the GPU and its driver:
+**The first commands on every new pod, before any install.** Read the GPU, its driver and its
+UUID, check that CUDA can be initialized through the image's own PyTorch, and measure the
+download speed:
 
 ```sh
-nvidia-smi --query-gpu=name,driver_version --format=csv
+nvidia-smi --query-gpu=name,driver_version,uuid --format=csv
+/usr/bin/python3 -c "import torch; print(torch.__version__, torch.cuda.is_available())"
+python3 -m pip download torch==2.15.0 --no-deps -d /tmp/speedtest
 ```
+
+Terminate the pod and deploy another unless all three hold: the driver is 595.71.05 or later
+(below), the second line ends with `True` (a host whose `cuInit` fails prints `False`, as the
+Community Cloud hosts above did), and the download runs at several MB/s (the installation below
+downloads several GB). The download goes to the container disk (`/tmp`), not to the volume.
 
 The pinned torch is built with CUDA 13.2 Update 2 (below), whose driver is "CUDA 13.2 Update 2
 >=595.71.05" on Linux x86_64 (NVIDIA, CUDA Toolkit 13.2 Update 2 release notes, Table 3, "CUDA
@@ -885,9 +973,14 @@ python3.12 -m venv /tmp/venv-probe
 `python3.12 -m venv --help` is no such check: it succeeds where the module is present but cannot
 make an environment. If the probe fails (Ubuntu ships `ensurepip`, which `venv` needs, apart, in
 `python3.12-venv`), install it: `apt-get update && apt-get install -y python3.12-venv`, and run
-the probe again. This block clones the branch, creates the virtual environment and records the
-pod in a directory of its own inside the benchmark's (`pod-<RUNPOD_POD_ID>`), so that every
-provenance file travels with the results and a later pod adds its own beside it. It runs
+the probe again. Set `V11_COMMIT` in the block to the 40-character SHA of the commit whose CI run
+is green (above). The block clones the branch, checks out that commit and verifies that
+`git rev-parse HEAD` equals it before installing anything, creates the virtual environment and
+records the pod in a directory of its own inside the benchmark's (`pod-<RUNPOD_POD_ID>`), so that
+every provenance file travels with the results and a later pod adds its own beside it. It is safe
+to run again on the same pod: an existing clone at that commit is kept, and the existing virtual
+environment reused (pip then finds everything installed); a clone at any other commit stops the
+block with a message, never installing from it. It runs
 in a subshell that starts with `set -e`: any command that fails, the creation of the virtual
 environment or its activation among them, stops the block before `pip` could install into the
 system's Python, and the terminal stays open (a `set -e` in the terminal's own shell would close
@@ -897,11 +990,24 @@ it on the first failure). Every later block starts by entering the environment:
 (
 set -e
 V11_BRANCH=v1.1-dev
+V11_COMMIT=                                      # the SHA of the green CI run, 40 characters
 B=/workspace/benchmark-cuda
+case "$V11_COMMIT" in
+  *[!0-9a-f]* | "") echo "set V11_COMMIT to the 40-character SHA of the green CI run" >&2; exit 1 ;;
+esac
+[ "${#V11_COMMIT}" -eq 40 ] || { echo "V11_COMMIT must have 40 characters" >&2; exit 1; }
 cd /workspace
-git clone --branch "$V11_BRANCH" https://github.com/DeOcxan/equipoise-lm.git
+if [ -d equipoise-lm ]; then
+  found=$(git -C equipoise-lm rev-parse HEAD)
+  [ "$found" = "$V11_COMMIT" ] || {
+    echo "/workspace/equipoise-lm is at $found, not $V11_COMMIT: move it aside first" >&2; exit 1; }
+else
+  git clone --branch "$V11_BRANCH" https://github.com/DeOcxan/equipoise-lm.git
+  git -C equipoise-lm checkout --detach "$V11_COMMIT"
+fi
 cd /workspace/equipoise-lm
-python3.12 -m venv .venv
+[ "$(git rev-parse HEAD)" = "$V11_COMMIT" ] || { echo "HEAD is not $V11_COMMIT" >&2; exit 1; }
+[ -d .venv ] || python3.12 -m venv .venv
 . .venv/bin/activate
 pip install --no-cache-dir -r requirements.txt -r requirements-cuda.txt
 pip install --no-cache-dir --no-deps -e .
@@ -914,11 +1020,16 @@ nproc > "$P/nproc.txt"
 free -g > "$P/free.txt"
 nvidia-smi > "$P/nvidia-smi.txt"
 nvidia-smi -q > "$P/nvidia-smi-q.txt"
+lscpu > "$P/lscpu.txt"                           # the host's CPU, recorded only
 python -c "import torch; print(torch.__version__, torch.version.cuda, torch.cuda.is_available(), torch.cuda.get_device_name(0))"
 )
 ```
 
-The last line must print `2.15.0+cu132 13.2 True NVIDIA GeForce RTX 4090`. RunPod also sets
+The last line must print `2.15.0+cu132 13.2 True NVIDIA GeForce RTX 4090`. The `pip install` onto
+the volume disk took about 15 minutes on 31 December 2026. `lscpu.txt` records the host's CPU
+model and core count, recorded and never compared: on small models the step time can depend on
+the CPU that launches the GPU's work, and every record also holds the CPU model and the number of
+logical CPUs in its device settings (`host_cpu`, method.md section 26.12). RunPod also sets
 RUNPOD_API_KEY, a "Pod-scoped API key"
 (<https://docs.runpod.io/pods/templates/environment-variables>), which is why it is left out of
 `runpod-env.txt`.
@@ -939,16 +1050,10 @@ documents nothing about PID namespaces, and in a container the list is not relia
 load average, which in a container is that of the shared host, is recorded, not waited on
 (method.md section 26.12).
 
-1. The CPU suite, the CUDA and MPS tests deselected (about 5 to 10 minutes):
-
-   ```sh
-   cd /workspace/equipoise-lm && source .venv/bin/activate
-   ruff check . && ruff format --check .
-   pytest -rs -m "not mps and not cuda"
-   ```
-
-2. The CUDA suite (`tests/test_cuda.py` and the CUDA variants of the W1, key-value cache, engine
-   and gradient checks; a few minutes). It checks that every device setting of method.md section
+1. The CUDA suite (`pytest -m cuda`: `tests/test_cuda.py` and the tests marked `cuda` in
+   `tests/test_w1.py`, `tests/test_kv_cache.py`, `tests/test_engine.py`,
+   `tests/test_memorization_latency.py`, `tests/test_text8_lm.py` and `tests/test_metric_suite.py`;
+   a few minutes). It checks that every device setting of method.md section
    26.12 is applied and recorded, that deterministic mode raises on a nondeterministic operation,
    that no product runs in TF32, that NVML and the GPU's energy counter can be read, and that a
    short training run repeats bitwise. A test that fails here stops the benchmark: an operation
@@ -959,7 +1064,7 @@ load average, which in a container is that of the shared host, is recorded, not 
    pytest -rs -m cuda
    ```
 
-3. The dry run of the benchmark's launch path, into a scratch directory outside `results/`
+2. The dry run of the benchmark's launch path, into a scratch directory outside `results/`
    (about 20 to 25 minutes: each of its three invocations waits for an idle GPU before its first
    setting): the energy check, M1 and M6 on their tiny grids, then a look at the log and the
    records.
@@ -982,7 +1087,7 @@ load average, which in a container is that of the shared host, is recorded, not 
    the energy check means that its verdict is "failed" (its record kept, each check's line
    above it in `$L` saying which): the benchmark does not go on.
 
-4. The benchmark: M1's grid restricted to the sizes 384 × 6 and 512 × 8 at context 256, both
+3. The benchmark: M1's grid restricted to the sizes 384 × 6 and 512 × 8 at context 256, both
    families, every micro-batch (8, 16, 32, 64) and k = 2, 3 and 4, 32 settings without the
    context-128 comparison, after the heat soak, into the benchmark's directory, outside
    `results/`; then a pricing run of M6 and M7 at 384 × 6 into the same directory, which holds
@@ -1008,7 +1113,8 @@ load average, which in a container is that of the shared host, is recorded, not 
    settings already recorded (and, once all are recorded, exits 0 at once, without a wait or a
    heat soak), then `latency`, which does the same. Any other exit stops the block: read `$L`.
    When `$L` ends with two lines `exit 0` in a row, M1b on the pod's price per hour, as RunPod
-   shows it on the day (`--dollars-per-hour`; $0.34 on Community Cloud, above):
+   shows it on the day (`--dollars-per-hour`; $0.34 on Community Cloud, $0.89 on Secure Cloud,
+   above; the block shows the Community price):
 
    ```sh
    cd /workspace/equipoise-lm && source .venv/bin/activate
@@ -1027,7 +1133,7 @@ can hold the paths of the machine they ran on. The records are the JSON and JSON
 
 **Copying the results off.** Everything of the benchmark is in `$B`: its records, its log and
 each pod's record (`pod-<id>/`: `git-head.txt`, `pip-freeze.txt`, `runpod-env.txt`,
-`nproc.txt`, `free.txt` and the two `nvidia-smi` files). After every series (each run of the
+`nproc.txt`, `free.txt`, `lscpu.txt` and the two `nvidia-smi` files). After every series (each run of the
 benchmark's block, whatever its exit) and before the pod is terminated, pack the folder whole
 and send it with `runpodctl`, preinstalled on every pod, which prints a one-time code
 (<https://docs.runpod.io/pods/storage/transfer-files>):
@@ -1043,8 +1149,8 @@ archive unpacks (`tar tzf benchmark-cuda.tar.gz`) before going on. The last copy
 lost pod restarts from.
 
 **A lost or failed host.** When the pod is lost (terminated, its host failed, or stopped and
-left without a GPU), deploy a new pod as above and run, on it, the driver check, the setup
-block, the data and the CPU and CUDA suites (steps 1 and 2): the CUDA suite repeats a short
+left without a GPU), deploy a new pod as above and run, on it, the first commands, the setup
+block, the data and the CUDA suite (step 1): the CUDA suite repeats a short
 training run of each family bitwise, which shows that the new host repeats the computation.
 Then send the last copy to the new pod (`runpodctl send benchmark-cuda.tar.gz` on the machine
 that holds it, `runpodctl receive CODE` in `/workspace` on the pod), unpack it there and run the
@@ -1062,21 +1168,23 @@ section 26.12). The settings measured after the last copy are measured again.
 **Ending.** When the copy of the finished benchmark is checked, terminate the pod: its volume
 disk, and with it `/workspace`, is deleted with it.
 
-**Expected time and cost (an estimate, not measured).** Setup and the data about 15 to 20
-minutes; the CPU suite 5 to 10; the CUDA suite a few minutes; the dry run 20 to 25; the
+**Expected time and cost (an estimate, not measured).** Setup and the data about 20 minutes (the
+`pip install` alone took about 15 on 31 December 2026); the CUDA suite a few minutes; the dry run 20 to 25; the
 benchmark's heat soak 10 to 30 minutes and its 32 settings, each in its own process (start-up,
 its steady state of 10 to 30 steps, 5 timed steps and the evaluation), about 20 to 45 minutes;
 the pricing run at 384 × 6, one timing of each of its 12 M6 settings and each of its 8 M7
 settings, about 20 to 45 minutes: about 1.5 to 3 hours of the pod in all. At $0.34 per hour
-(Community Cloud, on-demand), that is about $0.51 to $1.02, plus the volume disk, 40 GB at $0.10
+(Community Cloud, on-demand), that is about $0.51 to $1.02; at $0.89 per hour (Secure Cloud,
+on-demand, above), about $1.34 to $2.67; plus the volume disk, 40 GB at $0.10
 per GB per month while the pod runs: about $0.01 to $0.02. The worst case, from the
 `--max-hours` caps: one run of the benchmark's block takes at most about 4 hours (2 for `measure`
 and 2 for `latency`, the wait for an idle GPU and the heat soak included; a setting started before
 a cap may end a little after it); with the steps before it at their longest (setup 20 minutes,
-the suites about 15, the dry run up to about 1 hour if each of its three waits for an idle GPU
-reaches its 15 minutes), about 5.5 hours of the pod, about $1.87 at $0.34 per hour, and $0.03 of
-volume disk. Each further run of the block after an `exit 3` adds at most 4 hours, about $1.36;
-a lost host adds the new pod's setup and suites, about 30 to 45 minutes, about $0.17 to $0.26,
+the CUDA suite about 5, the dry run up to about 1 hour if each of its three waits for an idle GPU
+reaches its 15 minutes), about 5.5 hours of the pod, about $1.87 at $0.34 per hour or $4.90 at
+$0.89, and $0.03 of volume disk. Each further run of the block after an `exit 3` adds at most 4 hours, about $1.36
+(Community) or $3.56 (Secure); a lost host adds the new pod's first commands, setup, data and
+CUDA suite, about 30 to 45 minutes, about $0.17 to $0.26 (Community) or $0.45 to $0.67 (Secure),
 and the settings measured again.
 
 **After the benchmark.** The Mac's Stage 1 timing records were archived on 2026-12-03, out of the
@@ -1142,9 +1250,9 @@ ruff check .
 ruff format --check .
 pytest                 # every test; the MPS and CUDA tests are skipped where unavailable
 pytest -m "not mps"    # the CPU suite on the Mac: the MPS tests deselected (CUDA tests skip)
-pytest -m "not mps and not cuda"   # the CPU suite on a CUDA machine
+pytest -m "not mps and not cuda"   # the CPU suite alone; continuous integration runs `pytest -rs`
 pytest -m cuda         # the CUDA suite, on an NVIDIA GPU (method.md section 26.12)
-pytest -m w1           # the W1 checks of the text families, on the CPU, on MPS and on CUDA
+pytest -m w1           # the W1 checks: CPU, CUDA, and MPS where v1.0 runs the code on MPS
 ```
 
 At the tag v1.0, on the Apple M5 machine of v1.0, the CPU suite (`pytest -m "not mps"`) has 467
@@ -1158,19 +1266,25 @@ had 977 tests, which passed in 320 s on a machine under load from other work, wi
 the 37 `mps` tests passed on their own. With the report tools and the Stage 1 measurements, it
 had 1 051 tests, of which 1 049 passed in 224 s and 2 were skipped (the checks of committed v1.1
 outputs, none committed yet), with 37 deselected; the 37 `mps` tests passed on their own in 14 s.
-The `mps` tests are in seven files:
+On 31 December 2026 and 1 January 2027, with v1.1 on CUDA only, an `mps` test stays only where it
+runs code that v1.0 runs on MPS (owner): the tests that timed or measured v1.1 on MPS were removed
+(the MPS latency timing, C3 run on MPS, the Mac's thermal level and energy readings), and so was
+the resume check of the v1.1 training engine, which no v1.0 experiment imports. The W1 checks
+keep their MPS variant where they run the model's or the loop's code on the device, which v1.0's
+`text_lm` runs on MPS (method.md section 27.3). From 1 January 2027 there are 23 `mps` tests,
+11 of them W1 checks, in five files:
 
 - `tests/test_mps.py`;
 - `tests/test_text_training.py`;
-- `tests/test_engine.py`;
 - `tests/test_kv_cache.py`;
-- `tests/test_memorization_latency.py`;
-- `tests/test_text8_lm.py`;
+- `tests/test_metric_suite.py`;
 - `tests/test_w1.py`.
 
-On a machine without MPS a plain `pytest` skips them. The `cuda` tests (`tests/test_cuda.py`, and
-the CUDA variants in `tests/test_kv_cache.py` and `tests/test_w1.py`) are skipped where CUDA is
-unavailable, so on the Mac `pytest -m "not mps"` collects and skips them; they run on the pod
+On a machine without MPS a plain `pytest` skips them. The `cuda` tests (42 on 1 January 2027:
+`tests/test_cuda.py`, and the tests marked `cuda` in `tests/test_w1.py`, `tests/test_kv_cache.py`,
+`tests/test_engine.py`, `tests/test_memorization_latency.py`, `tests/test_text8_lm.py` and
+`tests/test_metric_suite.py`) are skipped where CUDA is unavailable, so on the Mac
+`pytest -m "not mps"` collects and skips them; they run on the pod
 ([Running v1.1 on an NVIDIA GPU (RunPod)](#running-v11-on-an-nvidia-gpu-runpod)), where the
 conftest fixture `configured_cuda` configures the device by `select_device` before each of them.
 
@@ -1181,13 +1295,33 @@ The W1 checks (`pytest -m w1`, docs/method.md section 27) took these times on 28
 | CPU | `pytest -m "w1 and not mps"` | 24 | 1.4 s |
 | MPS | `pytest -m "w1 and mps"` | 23 | 1.4 s |
 
-The MPS run has one test fewer because the check of the documented flag list does not depend on
-the device.
+The MPS run had one test fewer because the check of the documented flag list does not depend on
+the device. From 1 January 2027 the MPS run has 11 tests: RMSNorm, the rotary positions, the
+block, the worked example and the seven S2 flag checks that run code on the device; the flag
+checks that read configuration values run on the CPU and on CUDA only.
 
-Continuous
-integration runs `pytest -rs`, which lists every skipped test with its reason; there the text8
-tests that need `data/text8` or `data/text/raw` are skipped, since the data are not in the
-repository, and the v1.1 stages run on a seeded synthetic text of the 27 symbols
-(`tests/support.py: fast_text8_splits`); `EQUIPOISE_SYNTHETIC_TEXT8=1 pytest` runs them on it
+Continuous integration runs ruff and `pytest -rs` on Linux, with text8 downloaded; its structure
+and the reasons for it are in [Linux CI is the gate](#running-v11-on-an-nvidia-gpu-runpod), in the
+RunPod section. Where Docker is available, the same commands as its two jobs on a development
+machine, from the repository root, with the data as in CI:
+
+```sh
+docker run --rm --init -v "$PWD":/repo:ro python:3.12 sh -c '
+  cp -R /repo /work && cd /work && rm -rf data/text8 data/text data/mnist
+  pip install -q --no-deps --index-url https://download.pytorch.org/whl/cpu torch==2.15.0
+  pip install -q -r requirements.txt && pip install -q --no-deps -e .
+  python -m tools.download_text8
+  ruff check . && ruff format --check . && pytest -rs'
+```
+
+`--init` runs an init process as PID 1, which reaps the orphaned children of the tests that end a
+parent by a signal ("Specifying an init process ensures the usual responsibilities of an init
+system, such as reaping zombie processes, are performed inside the created container", Docker,
+`docker run --init`): without it a killed child stays a zombie, which signal 0 still finds ("an
+existing process might be a zombie", kill(2)). Continuous integration lists every skipped test
+with its reason; there the tests that need `data/text/raw` or the MNIST files are skipped, since
+only text8 is downloaded, and the v1.1 stages run on a seeded synthetic text of the 27 symbols
+(`tests/support.py: fast_text8_splits`, which takes text8's fast cut only where `data/text/raw`
+is present too); `EQUIPOISE_SYNTHETIC_TEXT8=1 pytest` runs them on it
 where the data are present. Checkpoints that several tests evaluate are trained once per test run by the session
 fixtures of `tests/conftest.py`, in a temporary directory.

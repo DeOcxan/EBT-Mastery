@@ -29,11 +29,13 @@ compared), the CUDA architectures torch was built for
 (`require_supported_architecture`), the environment variables that change how CUDA runs
 (`RECORDED_VARIABLES`) and NVML's stamp (`nvml.stamp`), for the stamp of a run and the conditions
 of a timing. The CPU and MPS are selected as before: nothing of this applies to them, and their
-settings record is their device type only.
+settings record is their device type and the host's CPU (`host_cpu`), which every record holds.
 """
 
 import json
 import os
+import platform
+from pathlib import Path
 
 import torch
 import torch.utils.deterministic
@@ -270,8 +272,38 @@ def same_gpu_texts(recorded: str | None, current: str) -> bool:
     return recorded is not None and same_gpu(json.loads(recorded), json.loads(current))
 
 
+CPUINFO = Path("/proc/cpuinfo")
+"""Linux's "collection of CPU and system architecture dependent items, for each supported
+architecture a different list", from which "The lscpu(1) command gathers its information"
+(proc_cpuinfo(5))."""
+
+
+def cpu_model(cpuinfo: Path | None = None) -> str:
+    """The model of the host's CPU: the first "model name" of /proc/cpuinfo (x86 Linux), else what
+    Python knows of the processor or the architecture (`platform.processor`, of which "many
+    platforms do not provide this information or simply return the same value as for
+    machine()", Python 3.12). `cpuinfo` is `CPUINFO` unless given."""
+    cpuinfo = CPUINFO if cpuinfo is None else cpuinfo
+    if cpuinfo.exists():
+        for line in cpuinfo.read_text().splitlines():
+            name, _, value = line.partition(":")
+            if name.strip() == "model name" and value.strip():
+                return value.strip()
+    return platform.processor() or platform.machine()
+
+
+def host_cpu() -> dict:
+    """The host's CPU model (`cpu_model`) and its number of logical CPUs (`os.cpu_count`, "the
+    number of logical CPUs in the system"; in a container the host's, not the container's share),
+    recorded with every device and never compared (`platform_identity` leaves it out): on small
+    models the time of a step can depend on the CPU that launches the GPU's work (owner,
+    2026-12-31)."""
+    return {"model": cpu_model(), "logical_cpus": os.cpu_count()}
+
+
 def device_settings(device: torch.device, environ=os.environ) -> dict:
-    """The record of a device's configuration: its type and, on CUDA, the settings
+    """The record of a device's configuration: its type, the host's CPU (`host_cpu`) and, on
+    CUDA, the settings
     (`cuda_settings`, and whether they are the configured ones), the GPU's name, UUID, SM count
     and compute capability (`torch.cuda.get_device_properties`), the CUDA architectures torch was
     built for and the one whose code this GPU runs (`kernel_architecture`), the CUDA and cuDNN
@@ -281,12 +313,13 @@ def device_settings(device: torch.device, environ=os.environ) -> dict:
     (`nvml.stamp`: the name, driver, enforced power limit and memory, or nulls with the
     reason)."""
     if device.type != "cuda":
-        return {"type": device.type}
+        return {"type": device.type, "host_cpu": host_cpu()}
     index = device.index if device.index is not None else torch.cuda.current_device()
     settings = cuda_settings(environ)
     properties = torch.cuda.get_device_properties(index)
     return {
         "type": "cuda",
+        "host_cpu": host_cpu(),
         "index": index,
         "settings": settings,
         "configured": configured(settings),

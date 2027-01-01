@@ -3274,10 +3274,11 @@ A finished run is never trained again and never reused unchecked (`engine.train_
 which every v1.1 stage calls): a directory without a resumable state starts a run, an unfinished
 state is resumed, and a finished state gives its outcome only after the checks of a resume,
 under the lock (`finished_outcome`): its code fingerprint, torch version, data checksum, device
-type, GPU identity (name, driver, CUDA and cuDNN) and device settings (`RunProvenance`; owner,
-2026-12-03: a run started on MPS never resumes on CUDA), and its run record against the current
-run's. A difference stops the stage with the run directory
-named and the instruction to move it aside; `--replace-other-code` does not change this, since a
+type, GPU identity (name, SM count, compute capability, CUDA and cuDNN: `runtime/device.py:
+gpu_identity`; the GPU's UUID and the driver version are recorded, never compared, section 26.12)
+and device settings (`RunProvenance`; owner, 2026-12-03: no run resumes on another device
+type), and its run record against the current run's. A difference stops the stage with the run
+directory named and the instruction to move it aside; `--replace-other-code` does not change this, since a
 training result is replaced only by training again (decided owner, 2026-11-28).
 
 `resume` reads the run directory under the lock: it refuses a diverged run, and a directory
@@ -3291,8 +3292,9 @@ read for this. It truncates the log to the state's last line, so no line is dupl
 run stopped at an arbitrary step, inside a cool-down branch, at the end of a branch or just after
 the trunk is restored, then resumed, equals the uninterrupted run bit for bit, in weights, optimizer
 state, replay buffer, generators and log (wall-clock time, memory and the checkpoints of the stop
-left out; `tests/test_engine.py`). On MPS the difference is measured and bounded (numerics.md,
-Reproducibility).
+left out; `tests/test_engine.py`). On CUDA, where v1.1 runs, a resumed run must equal the
+uninterrupted one bit for bit too, which the CUDA suite checks on the GPU (section 26.12;
+numerics.md, Reproducibility).
 
 ### 23.5 The log
 
@@ -4376,12 +4378,22 @@ A lookup of 19 050 windows took 3 to 6 ms at every size.
 `metrics/latency.py`: `time_to_first_character` and `throughput` time the generation of a sampler of
 section 25.2 (`generate`, without the own score) at a batch size and a knob value, after a given
 number of warm-up calls, for a given number of timed calls, each from a generator with the same
-seed; the device is synchronized before every clock read (`torch.mps.synchronize` on MPS). They
+seed; the device is synchronized before every clock read (`torch.cuda.synchronize` on CUDA). They
 report every time, the median and the 90th percentile (NumPy's default percentile) and the
 characters per second at the median, with the `Conditions` of design.md section 5 in one record:
 machine and processor, device, batch size, sequence length, precision, the sampling temperature
-of the timed generation (none for the own score), the Python, PyTorch and NumPy versions, free memory (macOS `memory_pressure`), and the load averages as the trace of other
-processes. `repeats_for_percentile(p, margin, confidence)` = ⌈z² p (1 − p) / margin²⌉: 23 886 calls
+of the timed generation (none for the own score), the Python, PyTorch and NumPy versions, the
+free memory, and the load averages as the trace of other processes. The free memory has one
+definition in v1.1 (`runtime/memory.py: free_memory`; owner, 2026-12-31), which Stage 1's
+`memory.json` uses too: on CUDA NVML's free device memory, `nvmlDeviceGetMemoryInfo`'s `free`,
+"Unallocated device memory (in bytes)" ([NVML API]), read without a CUDA context; on the CPU null
+with the reason. Not `torch.cuda.mem_get_info` ("Return the global free and total GPU memory for
+a given device using cudaMemGetInfo", PyTorch 2.15), the same quantity read through a CUDA
+context, which the parent of Stage 1's measured children must not create. v1.1's timing refuses
+any device but the CPU and CUDA: a device whose queue nothing waits for would give a wrong time.
+Until 31 December 2026 the free memory was macOS's `memory_pressure` reading, null elsewhere, and
+Stage 1 kept a second copy of it, which stopped M1 on Linux (`memory_pressure` does not exist
+there); both were removed (owner, 2026-12-31). `repeats_for_percentile(p, margin, confidence)` = ⌈z² p (1 − p) / margin²⌉: 23 886 calls
 for the 90th percentile within 0.5% at 99% confidence, the condition of the C6 floor (design.md
 section 4.5), which C6 uses. The table of [MLPerf inference rules] rounds this count up to 24 576
 and calls itself a suggested starting point. `time_own_score` times the own score of a finished
@@ -4389,12 +4401,10 @@ generation apart, with the same conditions and record (`measure` "own_score"): i
 not part of C6 (design.md section 4.9, item 16).
 
 `runtime/memory.py: memory_snapshot(device)`, which the training log uses as well, apart from the
-timing: on MPS `torch.mps.current_allocated_memory` and
-`torch.mps.driver_allocated_memory` at the moment of the call; on the CPU only the process's peak
-resident set size (`resource.getrusage`), labelled as process memory, since tracemalloc does not
-see PyTorch's tensor allocations. PyTorch 2.15 has no peak counter for MPS, so each timed record
-carries `largest_memory`, the largest snapshot taken after each timed call: a running maximum
-over the calls, not a peak within one.
+timing: on CUDA the peaks since the timing's or the run's start (section 26.12); on the CPU only
+the process's peak resident set size (`resource.getrusage`), labelled as process memory, since
+tracemalloc does not see PyTorch's tensor allocations. Each timed record carries
+`largest_memory`, the largest snapshot taken after each timed call.
 
 Not built: MAUVE (exploratory only, design.md section 5; it needs an external feature model and
 decides nothing). Energy per character is measured by section 26.11 (item 23, fixed in part).
@@ -4419,18 +4429,14 @@ in B were 7% slower in B (median ratio 1.071, 8 settings), while the light setti
 differ even at level 2 (median 1.000, 35 settings). The timings depend on the thermal state, and
 that M1 is not accepted by its rule (docs/reproducing.md, "The timing units").
 
-**The thermal pressure level** (`tools/measurement.py: thermal_pressure`) is the state of the
-Darwin notification `com.apple.system.thermalpressurelevel`, read without elevated rights through
-ctypes from libSystem, `notify_register_check` then `notify_get_state` (notify(3)). The levels
-are those of the SDK's `libkern/OSThermalNotification.h` on macOS: 0 nominal, 1 moderate,
-2 heavy, 3 trapping, 4 sleeping (`OSThermalPressureLevel`). The key is the value of the
-symbol `kOSThermalNotificationPressureLevelName` that the header declares and libSystem
-exports, checked against it at every read; Bazel reads the same key in the same way
-([Bazel thermal]). Foundation's `ProcessInfo.thermalState` is not used: it maps both moderate and
-heavy to "fair", and the slowdown above came with heavy. Where the level cannot be read (another
-system, a notify(3) error, a level outside 0 to 4) it is recorded as null with the reason, never a
-default. M1 records the level in each setting's conditions (`conditions.thermal_pressure`, start
-and end), M6 in the conditions of each timing of each kind, M7 per batch size.
+**The thermal state.** Every timed setting records NVML's thermal reading of the GPU at its start
+and end (`gpu_thermal` in its conditions: temperature, SM clock, clocks event reasons with
+`thermal_slowdown` and `throttled`; section 26.12), M1 in each setting's conditions, M6 in the
+conditions of each timing of each kind, M7 per batch size. Where it cannot be read, each field is
+null with the reason, never a default. On the Mac, until 3 December 2026, the reading was the
+macOS thermal pressure level (the Darwin notification `com.apple.system.thermalpressurelevel`,
+read through libSystem, as [Bazel thermal] reads it); its reader was removed on 31 December
+2026 with every other part that measured v1.1 on macOS (owner).
 
 **The steady state of a setting** (`tools/measurement.py: steady_state`, the one implementation
 M1 and M6/M7 share) follows [Georges] section 4.2: before a setting's timed calls, its own
@@ -4456,98 +4462,42 @@ forward-backward medians.
 
 **The heat soak of M1** (`tools/v11_budget/heat_soak.py`). The evidence shows training load
 heating the machine to heavy within minutes and generation not heating it, so M1 alone starts
-from a heat soak: after the wait for a settled load and before the first setting of each
+from a heat soak: after the wait for an idle GPU and before the first setting of each
 `measure` invocation, one fixed heavy workload, the largest setting of the grid that fits in
 memory (the main-context grid in reverse order, the largest size, micro-batch and k first, each
 tried in its own process until one does not run out of memory), trains in windows of 1 minute,
 for at least 10 minutes and then until the medians of the forward-backward time of two
 consecutive windows differ by less than 1%, for at most 30 minutes. These three numbers are this
-project's conventions, anchored to the observed 7 minutes to level 2: 10 minutes is that time
-with a margin, 1% lies well inside the 10% of M1's rule, and 30 minutes bounds the unit's time.
+project's conventions. They were set on the Mac, from the 7 minutes its thermal pressure level
+took to reach 2 (heavy) under M1's load on 2 December 2026: 10 minutes is that time with a margin,
+1% lies well inside the 10% of M1's rule, and 30 minutes bounds the time. They carry over to CUDA
+as conventions; no such time has been measured on the RTX 4090 yet, and the windows' record shows
+there whether the plateau was reached.
 The record in the invocation's entry of `command.json` (`heat_soak`) holds the setting soaked and
-those that ran out of memory before it, each window (steps, median time, thermal level at its
-end) and whether the plateau was reached; when it was not, M1 is measured all the same. Both runs
+those that ran out of memory before it, each window (steps, median time, NVML's thermal reading
+at its end) and whether the plateau was reached; when it was not, M1 is measured all the same. Both runs
 of M1 start this way, so that A and B are measured from the same state. A dry run runs the heat
 soak for one window only, recorded as dry.
 
 **Unchanged.** M1's repeatability rule (every setting within 10%, or out of memory in both), and
-`compare-m1`, which now also prints each setting's thermal levels (start→end, "?" for a level not
-read) and steady-state flags in both runs.
+`compare-m1`, which now also prints each setting's GPU temperatures (start→end, "!" under a
+thermal slowdown, "?" where not read) and steady-state flags in both runs.
 
 ### 26.11 Energy per character (item 23, option 3)
 
-Item 23 is fixed in part (owner, 2026-12-02; design.md section 4.9): energy is measured by option
-3, the chip's energy as the main source and the system's input energy as an independent
-cross-check, both read without elevated rights (`tools/energy.py`). It is closed once the energy
-check below has passed on the platform the timings of v1.1 are made on, the RTX 4090 (section
-26.12).
-
-**What is available without elevated rights (M9, checked 2026-12-02 on the Apple M5 machine).**
-`powermetrics` refuses ("powermetrics must be invoked as the superuser"), and its own manual calls
-its power figures "estimated and may be inaccurate" ([powermetrics]). The I/O registry gives the
-power telemetry of the smart battery without root (`ioreg -rw0 -c AppleSmartBattery`,
-PowerTelemetryData): at the check, SystemPowerIn 10342 mW = SystemVoltageIn 20.487 V ×
-SystemCurrentIn 0.504 A (10.33 W), SystemLoad 10342 mW, BatteryPower 0, IsCharging No, and
-accumulators (AccumulatedSystemLoad with SystemLoadAccumulatorCount, AccumulatedSystemPowerIn with
-SystemPowerInAccumulatorCount, and others). The registry publishes them about once a minute, 60
-one-second samples at a time (observed the same day, reading every 5 s: the count grew by 60 about every 60 s, and not in between).
-
-**The sources.**
-
-- The chip, the main source: zeus-apple-silicon ([Zeus Apple silicon]; ML.ENERGY's Zeus) reads
-  the IOReport "Energy Model" counters of the CPU, GPU, ANE and DRAM in mJ over a window
-  (`begin_window` / `end_window`); "No sudo is required". A component the hardware does not
-  expose is recorded as None. Zeus calls the values "believed to be model-based estimates", and
-  windows under about 10 ms are dominated by quantization. It is an optional dependency (the
-  `energy` extra of `pyproject.toml`, pinned), imported only by `tools/energy.py`.
-- The system, the cross-check: the mean system load over a window from the telemetry's
-  accumulators, Δ AccumulatedSystemLoad / Δ SystemLoadAccumulatorCount (mW), times the window's
-  seconds. It covers the whole machine, display, storage, fans and power conversion included:
-  MLPerf Power measures the full system because measuring components in isolation misses their
-  interplay ([MLPerf Power] sections III-C and IV-A). The keys are not API (Apple's developer
-  technical support, [Apple I/O registry]), so they are read as found and their absence is
-  recorded.
-
-**Scope and idle subtraction.** The chip figure is the energy of the SoC's components and DRAM;
-the system figure is everything the machine draws from the adapter. Neither is the energy of one
-process: both are read for the whole machine, so a measurement subtracts the idle power measured
-just before and after it (the mean of the two idle phases) and reports the energy above idle with
-the idle power beside it. Energy per character is then the energy above idle of a timed
-generation over the characters it generated, with the chip as the reported figure and the system
-as its cross-check.
-
-**Caveats.** Both sources are estimates or telemetry, not a meter at the wall. The system figure
-is meaningful only on external power with the battery neither charging nor discharging: a window
-in which the battery charged or discharged (IsCharging, a non-zero BatteryPower or a growing
-BatteryPowerAccumulatorCount at either end, or no external power) is marked invalid and never
-used. Since the telemetry is published once a minute, the system figure of a window shorter than
-a few minutes is coarse: an interval of 30 s often holds no new sample (its figure is then null,
-with the reason), and a phase's mean counts only the samples published inside it, from the first
-publication after its start to its last reading. Where either source cannot be read, its figure
-is null with the reason, never a default.
-
-**The energy check** (`python -m tools.v11_budget energy-check D`, `tools/v11_budget/energy_check.py`),
-run first in a timing unit, before M1: after the wait for a settled load (as `measure`,
-`--settle-load 1.5`), 5 minutes idle, 10 minutes of load and 5 minutes idle. The load is the
-heat soak's workload, run by its own code (section 26.10): M1's training step at the largest
-setting of the grid that fits in memory, in its own process. Per 30-s interval it records the
-chip energy by component, the system energy, the thermal pressure level and the battery state at
-both ends; it writes `energy_check.json` once, and its invocation in `command.json` (argv, code
-fingerprint, the wait). Its checks, this project's conventions (owner, 2026-12-02), each reported
-as passed or failed, none stopping the unit:
-
-- the two idle phases' mean system power within 5% of each other;
-- under load, the GPU's mean power and the system's mean power above idle;
-- the system's power above idle at least the chip's power above idle, within the measurement's
-  resolution, taken as the difference between the two idle phases' system power (the system
-  includes the chip, so less would mean that one of the two sources is wrong);
-- no interval in which the battery charged or discharged.
-
-The record's `verdict` is "failed" when any check that applies failed; the command prints it and
-then exits 4, its record kept, so that a failed check never reads as a complete run
-(`tools/v11_budget/__main__.py`; exit 0 when the verdict is "passed").
-
-`--dry-run` runs 30 s per phase into a scratch directory and is refused under `results/`.
+Item 23 is fixed in part (owner, 2026-12-02; design.md section 4.9): energy is measured on the
+platform the timings of v1.1 are made on, the RTX 4090 (section 26.12), from the GPU's own energy
+counter (`tools/energy.py`), and it is closed once the energy check below has passed there. Until
+31 December 2026 the code also held the Mac's sources of option 3, checked on the Apple M5
+machine on 2 December 2026 (M9): the chip's energy from the IOReport counters through
+zeus-apple-silicon ([Zeus Apple silicon]) and the system's input energy from the smart battery's
+power telemetry in the I/O registry (`ioreg`), with checks of the one against the other and of
+the battery's state. v1.1 is measured on CUDA only, so those sources, their checks and the
+optional extra `energy` were removed (owner, 2026-12-31). Energy per character is the energy
+above idle of a timed generation over the characters it generated: the GPU's energy is read for
+the whole board, so a measurement subtracts the idle power measured just before and after it
+(the mean of the two idle phases) and reports the energy above idle with the idle power beside
+it. Where the counter cannot be read, its figure is null with the reason, never a default.
 
 **On an NVIDIA GPU (CUDA; owner, 2026-12-03; section 26.12).** The main source is the GPU's
 energy from NVML's cumulative energy counter (`nvmlDeviceGetTotalEnergyConsumption`, mJ since
@@ -4556,12 +4506,18 @@ each window, never instantaneous power: nvidia-smi's power readings cover part o
 only, "on the A100 and H100 GPUs only 25% of the runtime is sampled for power consumption"
 ([Yang power]). Zeus's own monitor polls power on a GPU without the counter; here such a GPU
 records null figures with the reason. The figure is the GPU's alone (board power, memory
-included), recorded in the chip's fields with the GPU's filled. A rented GPU's host gives no
-reading of the system's input energy, so on CUDA the system figure is null, "not applicable on
-this platform", and so are the checks that need it: the idle phases' agreement, the system's
-power above idle against the chip's, and the battery window, each reported with `passed` null.
-The energy check on CUDA runs the same idle, load and idle phases and checks the GPU's mean
-power under load above its idle power, and two properties of the counter itself:
+included), recorded as `gpu_mj` per window. A rented GPU's host gives no reading of the system's
+input energy, and none is recorded.
+
+**The energy check** (`python -m tools.v11_budget energy-check D --device cuda`,
+`tools/v11_budget/energy_check.py`), run first, before M1: after the wait for an idle GPU (as
+`measure`), 5 minutes idle, 10 minutes of load and 5 minutes idle. The load is the heat soak's
+workload, run by its own code (section 26.10): M1's training step at the largest setting of the
+grid that fits in memory, in its own process. Per 30-s interval it records the GPU's energy and
+its thermal state at the interval's end; it writes `energy_check.json` once, and its invocation
+in `command.json` (argv, code fingerprint, the wait). Its checks, this project's conventions
+(owner, 2026-12-02 and 2026-12-03): the GPU's mean power under load above its idle power (the
+mean of the two idle phases), and two properties of the counter itself:
 
 - the counter against power: over the load phase, from the start of the workload's child
   process (its start-up included, before the GPU is busy) to its end, it polls
@@ -4584,18 +4540,27 @@ Zeus reaches the GPU through its daemon when ZEUSD_SOCK_PATH or ZEUSD_HOST_PORT 
 `ZEUSD_SOCK_PATH` (UDS) first, then `ZEUSD_HOST_PORT` (TCP)", `zeus/utils/zeusd.py`, Zeus
 0.17.0); the energy check refuses to start when either is set, so that the counter is always read
 in this process through NVML. Item 23 stays fixed in part until the check has passed on the
-platform the timings are made on.
+platform the timings are made on. A phase with any interval whose
+energy was not read has no mean power, and the first check then fails: incomplete energy data
+stops the check and is never averaged over, since a mean over the intervals that happened to be
+read covers another span than the phase (owner, 2027-01-01; until 31 December 2026 unread
+intervals were left out of the mean). The record's `verdict` is "failed" when either check failed; the
+command prints it and then exits 4, its record kept, so that a failed check never reads as a
+complete run (`tools/v11_budget/__main__.py`; exit 0 when the verdict is "passed"). `--dry-run`
+runs 30 s per phase into a scratch directory and is refused under `results/`.
 
 ### 26.12 v1.1 on an NVIDIA GPU (CUDA)
 
 Stage 1 measured this Mac's GPU at about 1.0 to 1.4 TFLOP/s in strict float32 (M1's records of
 3 December 2026). v1.1's training at the size of item 2 is planned on rented NVIDIA GeForce RTX
-4090s (82.6 TFLOP/s float32 peak) on RunPod's Community Cloud, decided after a benchmark there
-of about 1.5 to 3 hours of a pod (owner, 2026-12-03; docs/reproducing.md, "Running v1.1 on an
-NVIDIA GPU (RunPod)"). Every timing and energy measurement of v1.1 is made on that GPU model:
+4090s (82.6 TFLOP/s float32 peak) on RunPod, after a benchmark of about 1.5 to 3 hours of a pod
+(owner, 2026-12-03; docs/reproducing.md, "Running v1.1 on an NVIDIA GPU (RunPod)"), which has not
+run yet; which of RunPod's clouds the training runs on is decided after it (owner, 2026-12-31). Every timing and energy measurement of v1.1 is made on that GPU model:
 the Mac's Stage 1 timing records were archived out of the repository on 2026-12-03 (owner,
 2026-12-03; docs/reproducing.md, "The timing units"), and only the computations M5 and M12,
-which do not depend on the machine, stay in `results/v1.1-stage1/2026-11-29/`. Runs may move
+which do not depend on the machine, stay in `results/v1.1-stage1/2026-11-29/`. v1.1 runs on CUDA
+only (owner, 2026-12-31): its experiments and the Stage 1 tools take `--device cuda` and the CPU,
+for the tests and the computations, and refuse MPS. Runs may move
 between RTX 4090 hosts: the platform identity (below) is that of the GPU model, not of one
 physical GPU. v1.0 stays on the CPU and
 MPS (`--device cuda` is refused by its experiments), and v1.1 runs wholly on one GPU type:
@@ -4664,7 +4629,11 @@ installed PyTorch, NVML's driver version, enforced power limit and total memory
 (`equipoise/runtime/nvml.py`), the environment that bears on the run (CUDA_LAUNCH_BLOCKING,
 PYTORCH_CUDA_ALLOC_CONF, PYTORCH_ALLOC_CONF, CUDA_VISIBLE_DEVICES, CUDA_DEVICE_ORDER) and
 `torch.utils.deterministic.fill_uninitialized_memory`, in the `runtime` field of every v1.1 run
-record and in the conditions of every Stage 1 timing. On a RunPod pod it also records
+record and in the conditions of every Stage 1 timing. Every device's record, the CPU's too, holds
+the host's CPU (`host_cpu`, owner, 2026-12-31): its model, the first "model name" of
+/proc/cpuinfo, from which "The lscpu(1) command gathers its information" (proc_cpuinfo(5)), and
+its number of logical CPUs (`os.cpu_count`); recorded, never compared, since on small models the
+step time can depend on the CPU that launches the GPU's work. On a RunPod pod it also records
 RUNPOD_POD_ID, RUNPOD_DC_ID, RUNPOD_GPU_COUNT and RUNPOD_CPU_COUNT where present (RunPod's
 "Runpod-provided variables"), for the record only. The platform identity a record must share to
 be reused or resumed (`platform_identity`; owner, 2026-12-03) is the torch version, the device
@@ -4684,9 +4653,10 @@ reading that cannot be made is null with its reason. NVML numbers
 GPUs in PCI bus order and CUDA by default fastest first: with more than one GPU visible,
 CUDA_DEVICE_ORDER=PCI_BUS_ID is required, so that both name the same GPU.
 
-**What differs on CUDA in Stage 1** (`tools/v11_budget/machine.py`). The MPS-only parts (the
-watermark ratios, macOS's free memory, the thermal pressure level, the I/O registry) run only on
-MPS. On CUDA:
+**Stage 1 on CUDA** (`tools/v11_budget/machine.py`). The parts that measured on macOS (the MPS
+watermark ratios, macOS's free memory, the thermal pressure level, the I/O registry and
+zeus-apple-silicon) were removed on 31 December 2026 (owner); v1.0's own budget tool keeps the
+watermark ratios and macOS's free memory it measured with (`tools/text_budget.py`). On CUDA:
 
 - memory: every timing (`metrics/latency.timed_calls`) and every training run first empties
   the caching allocator's unused memory (`torch.cuda.empty_cache`) and resets the peak statistics
@@ -4694,8 +4664,19 @@ MPS. On CUDA:
   memory allocated to tensors (`torch.cuda.max_memory_allocated`) and the memory the caching
   allocator reserved (`torch.cuda.max_memory_reserved`), and its size is the reserved peak
   (`runtime/memory.py`), so that each timing and each run logs its own peak, not the process's;
-  memory.json holds the GPU's memory from NVML, read without a CUDA context so that the parent
-  leaves the GPU to its children; a directory of one platform is never resumed on the other;
+  memory.json holds the GPU's memory by the one definition of the free memory (section 26.9),
+  read without a CUDA context so that the parent leaves the GPU to its children; a directory of
+  one device type is never resumed on another;
+- every measured child starts through `tools/measured_child.py`, which ties it to its parent
+  before the measuring module is imported: on Linux `prctl(PR_SET_PDEATHSIG, SIGKILL)`, "the
+  signal that the calling process will get when its parent dies" (PR_SET_PDEATHSIG(2const)), set
+  by the child itself, since `subprocess`'s `preexec_fn` "is NOT SAFE to use in the presence of
+  threads" (Python 3.12, subprocess); and on every system a check that its parent is still the
+  one it was started by, made first, since "If the parent thread and all ancestor subreapers have
+  already terminated by the time of the PR_SET_PDEATHSIG operation, then no parent-death signal
+  is sent", then every 0.5 s. Before, the check began only after the module's imports, so a
+  child still importing torch from a slow volume outlived a parent ended by SIGKILL (on the pod,
+  31 December 2026);
 - the thermal state at the start and end of every timed setting and at the end of every heat-soak
   window: NVML's GPU temperature (`nvmlDeviceGetTemperatureV`; `nvmlDeviceGetTemperature` is
   deprecated, [NVML API]), SM clock and clocks event reasons, with `thermal_slowdown` (the
@@ -4821,8 +4802,12 @@ The worked example of one thinking step is section 5.3.
 
 ### 27.3 W1 on this hardware
 
-Item 20 of the v1.1 list (design.md section 4.9; owner, 28 November 2026). Every W1 check runs
-twice, with these tolerances:
+Item 20 of the v1.1 list (design.md section 4.9; owner, 28 November 2026, revised 1 January 2027).
+Every W1 check runs on the CPU and on CUDA, where v1.1 runs. It also runs on MPS where it executes
+code that v1.0 runs on MPS: RMSNorm, the rotary positions, the block, the worked example of
+section 5.3, and the seven S2 flag checks that run the model's or the loop's code on the device
+(v1.0's `text_lm` trains the S2 EBT, built by the same adapter, on MPS). The flag checks that only
+read configuration values have no MPS variant. The tolerances:
 
 | Run | Dtype | rtol | atol | Worked example of section 5.3 |
 |---|---|---|---|---|
