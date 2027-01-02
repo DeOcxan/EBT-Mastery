@@ -400,6 +400,86 @@
    },
    "started": "2027-01-01T13:12:21-0300",
    "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "discard",
+    "results/v1.1-stage1/2026-11-29",
+    "--subcommands",
+    "flops",
+    "--reason",
+    "made by code changed on 2027-01-01 (the energy counter reads)",
+    "--moved-to",
+    "flops-2027-01-01-energy-counter"
+   ],
+   "code_fingerprint": "b33a67a83904696699313a0bdf02b3579ea4f4d3256bcc2f590e67fc3e0e8073",
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2027-01-01T17:56:34-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "discard",
+    "results/v1.1-stage1/2026-11-29",
+    "--subcommands",
+    "metric-choice",
+    "--reason",
+    "made by code changed on 2027-01-01 (the energy counter reads)",
+    "--moved-to",
+    "metric-choice-2027-01-01-energy-counter"
+   ],
+   "code_fingerprint": "b33a67a83904696699313a0bdf02b3579ea4f4d3256bcc2f590e67fc3e0e8073",
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2027-01-01T17:56:39-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "discard",
+    "results/v1.1-stage1/2026-11-29",
+    "--subcommands",
+    "flops",
+    "--reason",
+    "made by code changed on 2027-01-01 (the measurement order)",
+    "--moved-to",
+    "flops-2027-01-01-order"
+   ],
+   "code_fingerprint": "8e7178b1a67925c5a3956a44aadc3c11708f895e87f5ed1c141ea311ecf5ae87",
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2027-01-01T19:47:24-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "discard",
+    "results/v1.1-stage1/2026-11-29",
+    "--subcommands",
+    "metric-choice",
+    "--reason",
+    "made by code changed on 2027-01-01 (the measurement order)",
+    "--moved-to",
+    "metric-choice-2027-01-01-order"
+   ],
+   "code_fingerprint": "8e7178b1a67925c5a3956a44aadc3c11708f895e87f5ed1c141ea311ecf5ae87",
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2027-01-01T19:47:29-0300",
+   "version": "0.2.0.dev0"
   }
  ],
  "flops": [
@@ -599,12 +679,50 @@
     "results/v1.1-stage1/2026-11-29"
    ],
    "code_fingerprint": "a2e7982ec26d4dc39708e1bd67deb681679029cbc3fcaeb414c16e8e6c9d87cf",
+   "discarded": {
+    "by": "2027-01-01T17:56:34-0300",
+    "moved_to": "outside the repository, folder flops-2027-01-01-energy-counter",
+    "reason": "made by code changed on 2027-01-01 (the energy counter reads)"
+   },
    "platform": {
     "device_type": "cpu",
     "gpu": null,
     "torch": "2.15.0"
    },
    "started": "2027-01-01T13:12:26-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "flops",
+    "results/v1.1-stage1/2026-11-29"
+   ],
+   "code_fingerprint": "5013cdd67294662d83144763b9fc98d31ba7dcdb92457346aca106c97375aecc",
+   "discarded": {
+    "by": "2027-01-01T19:47:24-0300",
+    "moved_to": "outside the repository, folder flops-2027-01-01-order",
+    "reason": "made by code changed on 2027-01-01 (the measurement order)"
+   },
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2027-01-01T17:56:46-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "flops",
+    "results/v1.1-stage1/2026-11-29"
+   ],
+   "code_fingerprint": "c8af16c8c85bab646e6d131914582c2d00a5a8a05497787b88fac863235cff0b",
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2027-01-01T19:47:36-0300",
    "version": "0.2.0.dev0"
   }
  ],
@@ -895,12 +1013,54 @@
     "4"
    ],
    "code_fingerprint": "a89e69e3ef172b8099c45251a09aee5f4cd56d646607a39b839c95b6de84bd1a",
+   "discarded": {
+    "by": "2027-01-01T17:56:39-0300",
+    "moved_to": "outside the repository, folder metric-choice-2027-01-01-energy-counter",
+    "reason": "made by code changed on 2027-01-01 (the energy counter reads)"
+   },
    "platform": {
     "device_type": "cpu",
     "gpu": null,
     "torch": "2.15.0"
    },
    "started": "2027-01-01T13:21:22-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "metric-choice",
+    "results/v1.1-stage1/2026-11-29",
+    "--max-hours",
+    "4"
+   ],
+   "code_fingerprint": "5515f9acf5a08462bde7e661092f8a1172dcf69b815173cbe2cb3ffec82aef4e",
+   "discarded": {
+    "by": "2027-01-01T19:47:29-0300",
+    "moved_to": "outside the repository, folder metric-choice-2027-01-01-order",
+    "reason": "made by code changed on 2027-01-01 (the measurement order)"
+   },
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2027-01-01T17:57:07-0300",
+   "version": "0.2.0.dev0"
+  },
+  {
+   "argv": [
+    "metric-choice",
+    "results/v1.1-stage1/2026-11-29",
+    "--max-hours",
+    "4"
+   ],
+   "code_fingerprint": "9914a93dfc7dc0b454e8c28dd7f2d77d76a28405900bf161177ad72889888c91",
+   "platform": {
+    "device_type": "cpu",
+    "gpu": null,
+    "torch": "2.15.0"
+   },
+   "started": "2027-01-01T19:52:16-0300",
    "version": "0.2.0.dev0"
   }
  ]

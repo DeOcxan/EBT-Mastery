@@ -7,7 +7,6 @@ its figure is null with the reason. No module of the package imports this module
 
 import itertools
 import os
-import statistics
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -118,102 +117,80 @@ on an RTX 4090 each reading is a 1 s average, whose lag over a load of minutes i
 POWER_POLL_SECONDS = 0.1
 """The interval at which the power is polled over the load phase to be integrated
 (`CounterCheck`)."""
-UPDATE_POLL_SECONDS, UPDATE_SECONDS = 0.005, 5.0
-"""The counter is polled every 5 ms for the first 5 s of the load phase to find its update
-period."""
 
 
 @contextmanager
-def nvml_reader(
+def power_reader(
     cuda_index: int, module: Callable[[], Any] = nvml.load
-) -> Iterator[Callable[[], tuple[float, int, int]]]:
-    """NVML on the CUDA device `cuda_index` for the block, yielding `read()`: the monotonic time,
-    the power now (mW, `nvmlDeviceGetPowerUsage`) and the cumulative energy counter (mJ,
-    `nvmlDeviceGetTotalEnergyConsumption`, "total energy consumption for this GPU in millijoules
-    (mJ) since the driver was last reloaded", NVML API Reference)."""
+) -> Iterator[Callable[[], tuple[float, int]]]:
+    """NVML on the CUDA device `cuda_index` for the block, yielding `read()`: the monotonic time
+    and the power now (mW, `nvmlDeviceGetPowerUsage`)."""
     with nvml.session(module) as found:
         device = nvml.handle(found, cuda_index)
-
-        def read() -> tuple[float, int, int]:
-            return (time.monotonic(), int(found.nvmlDeviceGetPowerUsage(device)),
-                    int(found.nvmlDeviceGetTotalEnergyConsumption(device)))  # fmt: skip
-
-        yield read
+        yield lambda: (time.monotonic(), int(found.nvmlDeviceGetPowerUsage(device)))
 
 
-def update_period(samples: list[tuple[float, int, int]]) -> float | None:
-    """The median interval (s) between the reads at which the counter changed; None with fewer
-    than two changes."""
-    changes = [t for (_, _, before), (t, _, c) in itertools.pairwise(samples) if c != before]
-    gaps = [b - a for a, b in itertools.pairwise(changes)]
-    return statistics.median(gaps) if gaps else None
-
-
-def integrated_power(samples: list[tuple[float, int, int]]) -> float:
+def integrated_power(samples: list[tuple[float, int]]) -> float:
     """The energy (mJ) of the power readings (mW) over their times (s), by the trapezoid rule."""
     return sum((t1 - t0) * (p0 + p1) / 2
-               for (t0, p0, _), (t1, p1, _) in itertools.pairwise(samples))  # fmt: skip
+               for (t0, p0), (t1, p1) in itertools.pairwise(samples))  # fmt: skip
 
 
-def counter_check(samples: list[tuple[float, int, int]], update: list[tuple[float, int, int]],
+def counter_check(samples: list[tuple[float, int]], counter: Record,
                   tolerance: float = POWER_ACCURACY) -> Record:  # fmt: skip
-    """The check of the counter against the power polled over the same span (method.md section
-    26.11): the counter's difference over the integrated power, `counter_consistent` when the
-    ratio is within `tolerance` of 1, and the counter's update period from the fast polls
-    (`update`); not consistent, with the reason, when there are too few readings."""
+    """The check of the energy counter against the power polled over the same span (method.md
+    section 26.11), an internal consistency of two NVML readings, not their accuracy: the
+    counter's difference (`counter`, a record of `GpuEnergy.end`) over the
+    integrated power, `counter_consistent` when the ratio is within `tolerance` of 1; not
+    consistent, with the reason, when the counter was not read or there are too few readings."""
     record = {"polls": len(samples), "poll_seconds": POWER_POLL_SECONDS, "tolerance": tolerance,
-              "update_period_seconds": update_period(update), "update_polls": len(update),
-              "counter_mj": None, "integrated_power_mj": None, "ratio": None,
-              "counter_consistent": False, "reason": None}  # fmt: skip
+              "counter_mj": counter["gpu_mj"], "integrated_power_mj": None, "ratio": None,
+              "counter_consistent": False, "reason": counter["reason"]}  # fmt: skip
+    if counter["gpu_mj"] is None:
+        return record
     if len(samples) < 2:
         return {**record, "reason": "fewer than two power readings over the load phase"}
-    counter, integrated = samples[-1][2] - samples[0][2], integrated_power(samples)
-    record.update(counter_mj=counter, integrated_power_mj=integrated)
+    integrated = integrated_power(samples)
+    record["integrated_power_mj"] = integrated
     if integrated <= 0:
         return {**record, "reason": "no power integrated over the load phase"}
-    ratio = counter / integrated
+    ratio = counter["gpu_mj"] / integrated
     return {**record, "ratio": ratio, "counter_consistent": abs(ratio - 1) <= tolerance}
 
 
 class CounterCheck:
-    """Polls a GPU in a thread (`run`) over the energy check's load phase: from the start of the
-    workload's child process, its start-up included, to its end (`stop`, once the child has
-    ended). The counter every `UPDATE_POLL_SECONDS` for the first `UPDATE_SECONDS`, then the
-    power and the counter every `POWER_POLL_SECONDS` until `stop`. The span is not all under
-    load, and the ratio is still valid: the counter's difference and the integrated power are
-    taken over the same polls, the same span, whatever the GPU did in it. `result` is
-    `counter_check` of the polls, or not consistent with the reason where a poll raised: any
-    exception ends the thread (one in a thread is otherwise lost and would leave a partial span
-    to be judged), is recorded with its type and message, and no ratio of a partial span is
-    judged."""
+    """Checks a GPU's energy counter in a thread (`run`) over the energy check's load phase: from
+    the start of the workload's child process, its start-up included, to its end (`stop`, once the
+    child has ended). One window of the counter (`GpuEnergy`) is opened at the start of the span
+    and closed at its end, and between them only the power is polled, every `POWER_POLL_SECONDS`:
+    reading the counter often makes it lose energy on an RTX 4090, "13.3% at 100 ms" ([Energy
+    meters]; method.md section 26.11). The span is not all under load, and the ratio is still
+    valid: both sides cover the same span, whatever the GPU did in it. `result` is
+    `counter_check` of the readings. Any exception ends the thread (one in a thread is otherwise
+    lost) and leaves the window without energy, its type and message the reason, so that no
+    partial span is judged."""
 
-    def __init__(self, reader: Callable[[], Any], sleep: Callable[[float], None] = time.sleep):
-        """`reader()` opens the readings (`nvml_reader` of the GPU)."""
-        self.reader, self.sleep = reader, sleep
-        self.update, self.samples, self.failure = [], [], None
+    def __init__(self, gpu: GpuEnergy, reader: Callable[[], Any],
+                 sleep: Callable[[float], None] = time.sleep) -> None:  # fmt: skip
+        """`gpu` reads the counter; `reader()` opens the power readings (`power_reader`)."""
+        self.gpu, self.reader, self.sleep = gpu, reader, sleep
+        self.samples, self.counter = [], {"gpu_mj": None, "reason": "the span did not end"}
         self.stopped = threading.Event()
 
     def run(self) -> None:
         try:
-            with self.reader() as read:
-                first = read()
-                self.update.append(first)
-                while not self.stopped.is_set() and self.update[-1][0] - first[0] < UPDATE_SECONDS:
-                    self.sleep(UPDATE_POLL_SECONDS)
-                    self.update.append(read())
-                self.samples.append(read())
+            with self.reader() as power:
+                window = self.gpu.begin()
+                self.samples.append(power())
                 while not self.stopped.is_set():
                     self.sleep(POWER_POLL_SECONDS)
-                    self.samples.append(read())
-                self.samples.append(read())
+                    self.samples.append(power())
+                self.counter = self.gpu.end(window)
         except Exception as error:  # any: the span is partial, whatever ended it
-            self.failure = f"{type(error).__name__}: {error}"
+            self.counter = {"gpu_mj": None, "reason": f"{type(error).__name__}: {error}"}
 
     def stop(self) -> None:
         self.stopped.set()
 
     def result(self) -> Record:
-        found = counter_check(self.samples, self.update)
-        if self.failure is not None:
-            return {**found, "counter_consistent": False, "reason": self.failure}
-        return found
+        return counter_check(self.samples, self.counter)

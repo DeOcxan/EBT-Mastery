@@ -15,7 +15,7 @@ import torch
 
 from equipoise.experiments import cli
 from equipoise.runtime import nvml
-from equipoise.runtime.device import CUBLAS_WORKSPACE, CUBLAS_WORKSPACE_VARIABLE
+from equipoise.runtime.device import CUDA_ENVIRONMENT
 from tools import energy
 from tools.measurement import PARENT_VARIABLE
 from tools.tool_fingerprint import tool_fingerprint
@@ -50,14 +50,18 @@ def test_cuda_reads_nvmls_thermal_state_and_the_cpu_null_with_its_reason(monkeyp
     assert machine.thermal_label(cpu) == "unknown"
 
 
-def test_a_cuda_child_gets_the_cublas_workspace_and_no_mps_limit(monkeypatch):
-    monkeypatch.delenv(CUBLAS_WORKSPACE_VARIABLE, raising=False)
+@pytest.mark.parametrize(("variable", "value", "other"), [
+    ("CUBLAS_WORKSPACE_CONFIG", ":4096:8", ":16:8"), ("TRITON_DEFAULT_FP_FUSION", "1", "0"),
+])  # fmt: skip
+def test_a_cuda_child_gets_the_cuda_variables_and_no_mps_limit(monkeypatch, variable, value, other):
+    for name in CUDA_ENVIRONMENT:
+        monkeypatch.delenv(name, raising=False)
     env = machine.child_environment("cuda")
-    assert env[CUBLAS_WORKSPACE_VARIABLE] == CUBLAS_WORKSPACE and PARENT_VARIABLE in env
+    assert env[variable] == value and PARENT_VARIABLE in env
     assert "PYTORCH_MPS_HIGH_WATERMARK_RATIO" not in env
-    assert CUBLAS_WORKSPACE_VARIABLE not in machine.child_environment("cpu")
-    monkeypatch.setenv(CUBLAS_WORKSPACE_VARIABLE, ":16:8")
-    with pytest.raises(ValueError, match=":16:8"):
+    assert variable not in machine.child_environment("cpu")
+    monkeypatch.setenv(variable, other)
+    with pytest.raises(ValueError, match=f"{variable}='{other}'"):
         machine.child_environment("cuda")
 
 
@@ -256,104 +260,135 @@ def test_the_energy_check_on_cuda_has_no_system_reading_nor_its_checks():
     assert energy_check.checks(phases, None)["load_above_idle"]["passed"] is False
 
 
-def polls(power_mw: float, counter_rate: float, seconds: float, step: float, period: float):
-    """Readings (time, power mW, counter mJ) every `step` s: a constant power, and a counter that
-    grows at `counter_rate` mW but moves only every `period` s."""
-    found, count = [], round(seconds / step)
-    for i in range(count + 1):
-        t = i * step
-        found.append((t, int(power_mw), int(counter_rate * (t // period) * period)))
-    return found
+PROBE_MW, PROBE_SECONDS = 332_000, 60.0
+"""The load of the probe on the RTX 4090 (method.md section 26.11): 332 W over 60 s."""
 
 
-def test_the_counter_is_judged_against_the_integrated_power_with_nvml_accuracy():
-    """`counter_check`: the counter's difference over the power integrated by the trapezoid rule
-    over the same readings; consistent within NVML's ±5% (`POWER_ACCURACY`), with the update
-    period, the median interval between the counter's changes. Before, nothing checked the
-    counter, and no `counter_consistent` was among the CUDA checks."""
+def probe_check(ratio: float) -> dict:
+    """`counter_check` of a constant power polled every 0.1 s over the probe's span, and a counter
+    whose difference is `ratio` times its integral."""
+    step = energy.POWER_POLL_SECONDS
+    samples = [(i * step, PROBE_MW) for i in range(round(PROBE_SECONDS / step) + 1)]
+    counter = {"gpu_mj": round(ratio * PROBE_MW * PROBE_SECONDS), "reason": None}
+    return energy.counter_check(samples, counter)
+
+
+@pytest.mark.parametrize(("ratio", "consistent"), [
+    (0.9997, True), (1.01, True), (0.99, True), (0.94, False), (1.06, False), (0.8922, False),
+])  # fmt: skip
+def test_the_counter_is_judged_against_the_integrated_power_with_nvml_accuracy(ratio, consistent):
+    """`counter_check`: the counter's difference over the power integrated by the trapezoid rule,
+    consistent within NVML's ±5% (`POWER_ACCURACY`): the probe with the counter read at the ends
+    (0.9997) and a counter within 1% pass; a counter beyond 5% fails, as the one polled every
+    0.1 s did (0.8922)."""
     assert energy.POWER_ACCURACY == 0.05
-    agreeing = energy.counter_check(polls(300_000, 300_000, 60, 0.1, 0.1),
-                                    polls(300_000, 300_000, 5, 0.005, 0.1))  # fmt: skip
-    assert agreeing["counter_consistent"] and agreeing["ratio"] == pytest.approx(1.0, abs=0.01)
-    assert agreeing["integrated_power_mj"] == pytest.approx(300_000 * 60, rel=1e-6)
-    assert agreeing["update_period_seconds"] == pytest.approx(0.1, abs=0.006)
-    high = energy.counter_check(polls(300_000, 330_000, 60, 0.1, 0.1), [])
-    assert not high["counter_consistent"] and high["ratio"] == pytest.approx(1.1, abs=0.01)
-    assert high["update_period_seconds"] is None
-    assert not energy.counter_check([], [])["counter_consistent"]
+    counter = probe_check(ratio)
+    assert counter["integrated_power_mj"] == pytest.approx(PROBE_MW * PROBE_SECONDS, rel=1e-9)
+    assert counter["ratio"] == pytest.approx(ratio, rel=1e-6)
+    assert counter["counter_consistent"] is consistent and counter["reason"] is None
     phases = {p: {"gpu_mw": c} for p, c in (("idle_before", 20.0), ("load", 300_000.0),
                                              ("idle_after", 25.0))}  # fmt: skip
-    found = energy_check.checks(phases, high)
-    assert found["counter_consistent"]["passed"] is False
-    assert energy_check.verdict(found) == "failed"
-    found = energy_check.checks(phases, agreeing)
-    assert found["counter_consistent"]["passed"] is True
-    assert energy_check.verdict(found) == "passed"
-    assert energy_check.checks(phases, None)["counter_consistent"]["passed"] is False
+    found = energy_check.checks(phases, counter)
+    assert found["counter_consistent"]["passed"] is consistent
+    assert energy_check.verdict(found) == ("passed" if consistent else "failed")
 
 
-def test_the_counter_check_polls_fast_first_then_at_the_power_interval_until_stopped():
-    """`CounterCheck.run`: the counter every 5 ms for 5 s, then the power and the counter every
-    0.1 s until `stop`; an NVML that cannot be read makes the check inconsistent, with the
-    reason."""
-    clock, slept = [0.0], []
+def test_the_counter_is_not_judged_without_its_energy_or_two_power_readings():
+    unread = energy.counter_check([(0.0, 1), (1.0, 1)], {"gpu_mj": None, "reason": "no window"})
+    assert not unread["counter_consistent"] and unread["reason"] == "no window"
+    single = energy.counter_check([(0.0, 1)], {"gpu_mj": 5, "reason": None})
+    assert not single["counter_consistent"] and "fewer than two" in single["reason"]
+    idle = energy.counter_check([(0.0, 0), (1.0, 0)], {"gpu_mj": 5, "reason": None})
+    assert not idle["counter_consistent"] and "no power integrated" in idle["reason"]
 
-    def sleep(seconds):
-        slept.append(seconds)
-        clock[0] += seconds
-        if clock[0] > 7.0:
-            check.stop()
+
+class LossyGpu:
+    """A GPU at a constant 300 W whose cumulative counter loses 2 J at every read, about what each
+    read costs on a consumer GPU ([Energy meters]), on a clock that only `sleep` advances. It
+    is NVML (`power_reader`'s module) and Zeus's GPUs (`GpuEnergy`'s) at once, and counts the
+    reads of its counter."""
+
+    def __init__(self, seconds):
+        self.now, self.seconds, self.counter_reads, self.check = 0.0, seconds, 0, None
+
+    def sleep(self, seconds):
+        self.now += seconds
+        if self.now >= self.seconds:
+            self.check.stop()
+
+    def get_total_energy_consumption(self, index):
+        self.counter_reads += 1
+        return 300_000 * self.now - 2_000 * (self.counter_reads - 1)
+
+    def supports_get_total_energy_consumption(self, index):
+        return True
 
     @contextmanager
-    def reader():
-        yield lambda: (clock[0], 250_000, int(250_000 * clock[0]))
+    def power(self):
+        yield lambda: (self.now, 300_000)
 
-    check = energy.CounterCheck(reader, sleep)
-    check.run()
-    assert set(slept) == {energy.UPDATE_POLL_SECONDS, energy.POWER_POLL_SECONDS}
-    assert slept.count(energy.UPDATE_POLL_SECONDS) == pytest.approx(1000, abs=2)
-    found = check.result()
-    assert found["counter_consistent"] and found["update_polls"] == len(check.update)
 
+def test_the_counter_check_reads_the_counter_only_at_the_two_ends_of_its_span():
+    """`CounterCheck.run` over 60 s: the counter is read exactly twice and the power every 0.1 s,
+    so that a counter that loses energy at each read agrees with the power. Before, the check read
+    the counter with every power poll, and every 5 ms for the first 5 s: about 1500 reads over
+    this span, a counter far below the power (on the RTX 4090, a ratio of 0.89)."""
+    gpu = LossyGpu(60.0)
+    gpu.check = energy.CounterCheck(energy.GpuEnergy(0, lambda: gpu, lambda: 1), gpu.power,
+                                    gpu.sleep)  # fmt: skip
+    gpu.check.run()
+    assert gpu.counter_reads == 2
+    found = gpu.check.result()
+    assert found["polls"] == pytest.approx(601, abs=1)
+    assert found["counter_consistent"] and found["ratio"] == pytest.approx(1.0, abs=0.001)
+
+
+def test_an_nvml_that_cannot_be_read_makes_the_counter_check_inconsistent_with_the_reason():
     @contextmanager
     def broken():
         raise nvml.NvmlUnavailable("nvmlInit failed: Driver Not Loaded")
         yield
 
-    failed = energy.CounterCheck(broken, sleep)
+    gpu = LossyGpu(1.0)
+    failed = energy.CounterCheck(energy.GpuEnergy(0, lambda: gpu, lambda: 1), broken)
     failed.run()
     assert not failed.result()["counter_consistent"]
     assert "Driver Not Loaded" in failed.result()["reason"]
 
 
 def test_an_unexpected_exception_mid_run_ends_the_counter_check_as_not_consistent():
-    """A poll that raises an exception NVML's wrapper does not (here a `KeyError`) after 7 s of
-    consistent polls, in the counter check's thread: `run` returns, the exception is recorded
-    with its type and message, and `counter_consistent` is false, never judged on the partial
-    span the polls before it cover (on their own they agree). Before, only `NvmlUnavailable` and
-    `OSError` were caught: any other ended the thread with the exception lost, and the check
-    was judged on the polls made before it."""
-    clock = [0.0]
-
-    def sleep(seconds):
-        clock[0] += seconds
+    """A poll that raises an exception NVML's wrapper does not (here a `KeyError`) after 7 s, in
+    the counter check's thread: `run` returns, the exception is recorded with its type and
+    message, and the partial span has no ratio."""
+    gpu = LossyGpu(60.0)
 
     def read():
-        if clock[0] > 7.0:
+        if gpu.now > 7.0:
             raise KeyError("power")
-        return clock[0], 250_000, int(250_000 * clock[0])
+        return gpu.now, 300_000
 
     @contextmanager
     def reader():
         yield read
 
-    check = energy.CounterCheck(reader, sleep)
+    check = energy.CounterCheck(energy.GpuEnergy(0, lambda: gpu, lambda: 1), reader, gpu.sleep)
     check.run()
     assert len(check.samples) > 2
-    assert energy.counter_check(check.samples, check.update)["counter_consistent"]
     found = check.result()
-    assert found["counter_consistent"] is False
+    assert found["counter_consistent"] is False and found["ratio"] is None
     assert found["reason"] == "KeyError: 'power'"
+
+
+def test_the_power_reader_reads_the_power_and_never_the_energy_counter():
+    """The NVML module here has no energy counter: reading it would raise."""
+    module = SimpleNamespace(
+        nvmlInit=lambda: None, nvmlShutdown=lambda: None, nvmlDeviceGetCount=lambda: 1,
+        nvmlDeviceGetHandleByIndex=lambda index: index, NVMLError=RuntimeError,
+        nvmlDeviceGetPowerUsage=lambda device: 52_000,
+    )  # fmt: skip
+    with energy.power_reader(0, lambda: module) as read:
+        (first, power), (second, _) = read(), read()
+    assert power == 52_000 and second >= first
 
 
 @pytest.mark.parametrize("variable", energy.ZEUSD_VARIABLES)

@@ -1160,7 +1160,7 @@ follows the same rule, with the hypothesis and decision rule of C10. Status: ope
 | Compression ratio (diagnostic) | len(bytes) / len(gzip at level 9) of N generated samples of a fixed length L ≤ 32 KB joined by "\n", reported as the ratio to the same measure on N random validation slices of length L, with an xz variant; the gzip compression ratio of [Shaib]; the compression level, the joiner, the normalization by validation slices and the xz variant are this project's; not a decision metric | all | raw samples | unigram entropy does not see repetition, which this ratio does |
 | Memorization (supplementary) | share of spans of 20 or more characters copied from the training data, reported against a baseline: the same measure applied to held-out text | all | raw samples; training data index | depends on the amount of unique data (C5); held-out text shares spans with the training data by chance |
 | Training FLOPs, inference FLOPs per character | counted per family by the rule of item 4 of the v1.1 list (sections 4.1 and 4.9), fixed: the executed matrix-product FLOPs, counted analytically and equal to the measured count exactly; the per-step formula fixed once per model, the run total summed as drawn | all | cumulative FLOPs and tokens | counts per family must cover every pass, including iterations and candidates |
-| Latency | primary metric of C6: time to first character and throughput, by batch size, at knob value 1 and at the smallest knob value at which the family reaches the common quality level, with each family's own declared inference optimizations | all | wall-clock time per call, with the conditions: machine, device, batch size, sequence length, precision, library versions, free memory, no other process running | machine-dependent: measured on the stated machine with the conditions recorded, and in v1.1 every timing on one GPU type, with its device settings, GPU, driver and thermal state recorded (method.md section 26.12); the latency of a diffusion model at 1 step and at L steps differs by orders of magnitude, and optimizations change the ranking [2510.18480] |
+| Latency | primary metric of C6: time to first character and throughput, by batch size, at knob value 1 and at the smallest knob value at which the family reaches the common quality level, with each family's own declared inference optimizations | all | wall-clock time per call, with the conditions: machine, device, batch size, sequence length, precision, library versions, free memory, no other process running | machine-dependent: measured on the stated machine with the conditions recorded, and in v1.1 every timing on one GPU type, with its device settings, GPU, driver and thermal state recorded (method.md section 26.12), the settings of each size timed in an order drawn from a fixed, recorded seed, both families interleaved, against measurement bias from drift over the hours of a run (owner, 2027-01-01; setup randomization, [Mytkowicz]; method.md section 26.10); the latency of a diffusion model at 1 step and at L steps differs by orders of magnitude, and optimizations change the ranking [2510.18480] |
 | Peak memory (supplementary) | peak memory of training and inference | all | peak memory, with the same conditions as latency | machine-dependent; reported with its conditions; no decision on it |
 | Test-time scaling curve | quality against inference FLOPs per generated character, with each family's knob mapped onto it (section 3); C2 summarizes it per seed by its normalized area over log FLOPs (section 4.9, item 30) | all | per-step values and their FLOPs | extra iterations may not change the output at all [Huginn] |
 | Out-of-distribution ratio | quality on out-of-distribution text relative to in-distribution text | all | values on both splits | the character mapping is fixed before training (section 4.2) |
@@ -1332,6 +1332,10 @@ Dates are those of the first arXiv version unless stated otherwise.
   ICLR Blogposts 2024; authors in the order of the ICLR 2024 listing
   (<https://iclr.cc/virtual/2024/20692>). Cited by [EBT] Appendix D.5 for the cost of a
   second-order step (method.md section 6.3). <https://iclr-blogposts.github.io/2024/blog/bench-hvp/>
+- [Dauner] M. Dauner, M. Steinberg, A. Brunnert, B. Schicker, B. Zönnchen. Evaluating the
+  Influence of Measurement Frequency on Energy Readings Using Intel RAPL and NVIDIA NVML.
+  HotCarbon 2026; ACM SIGENERGY Energy Informatics Review 6(2), July 2026. Cited here as [Energy
+  meters] reports it.
 - [DCA] M. Heddes et al. DeepCrossAttention: Supercharging Transformer Residual Connections.
   arXiv:2502.06785, 2025-02-10; cited in its current version, v2, ICML 2025, PMLR volume 267.
   Table 5 (6-layer model on LM1B, comparison with related work): perplexity 18.98 ± 0.01 for the
@@ -1379,6 +1383,11 @@ Dates are those of the first arXiv version unless stated otherwise.
   Non-inferiority. CPMP/EWP/482/99, London, 27 July 2000. Sections IV (Switching the objective
   of the comparison) and VII (Overall conclusions).
   <https://www.ema.europa.eu/en/documents/scientific-guideline/points-consider-switching-between-superiority-and-non-inferiority_en.pdf>
+- [Energy meters] G. Kliukovkin. One Run, Several Meters: How LLM-Inference Energy Is Measured and
+  What That Does to Joules per Token. arXiv:2612.41490, 2026-12-24: NVML's energy counter loses
+  energy when it is read often on consumer GPUs, also when another process reads it; "With no
+  other reader, the increment of the NVML energy counter and the integral of GetPowerUsage agree
+  within 0.1% over 60 s windows". <https://arxiv.org/abs/2612.41490>
 - [FDA adaptive] U.S. Food and Drug Administration. Adaptive Designs for Clinical Trials of Drugs
   and Biologics: Guidance for Industry. November 2019; docket FDA-2018-D-3124.
   <https://www.fda.gov/regulatory-information/search-fda-guidance-documents/adaptive-design-clinical-trials-drugs-and-biologics-guidance-industry>
@@ -1417,6 +1426,14 @@ Dates are those of the first arXiv version unless stated otherwise.
 - [Gould-Shih] A. L. Gould, W. J. Shih. Sample size re-estimation without unblinding for normally
   distributed outcomes with unknown variance. Communications in Statistics – Theory and Methods
   21(10), 2833–2853, 1992. DOI 10.1080/03610929208830947.
+- [GPU Boost] NVIDIA. "NVIDIA Technologies and GPU Architectures", GPU Boost (read on 2027-01-01):
+  "A feature available on NVIDIA® GeForce® and Tesla® GPUs that boosts application performance by
+  increasing GPU core and memory clock rates when sufficient power and thermal headroom are
+  available." <https://www.nvidia.com/en-us/geforce/technologies/gpu-boost/>; and J. Kraus,
+  "Increase Performance with GPU Boost and K80 Autoboost", NVIDIA Developer Blog, 2014-11-17: "If
+  the GPU cannot safely run at the selected clocks, for example due to thermal or power reasons,
+  it will dynamically lower the clocks."
+  <https://developer.nvidia.com/blog/increase-performance-gpu-boost-k80-autoboost>
 - [Guo] C. Guo, G. Pleiss, Y. Sun, K. Q. Weinberger. On Calibration of Modern Neural Networks.
   Proceedings of ICML 2017, PMLR 70, 1321–1330; arXiv:1706.04599.
   <https://proceedings.mlr.press/v70/guo17a.html>
@@ -1515,6 +1532,12 @@ Dates are those of the first arXiv version unless stated otherwise.
   Learning Systems from μWatts to MWatts for Sustainable AI. arXiv:2410.12032, October 2024.
   Sections III-C and IV-A: the full system is measured, since isolating components misses their
   interplay. <https://arxiv.org/abs/2410.12032>
+- [Mytkowicz] T. Mytkowicz, A. Diwan, M. Hauswirth, P. F. Sweeney. Producing Wrong Data Without
+  Doing Anything Obviously Wrong! ASPLOS XIV, 265–276, 2009. DOI 10.1145/1508244.1508275. Section
+  1: experimental setup randomization "runs each experiment in many different experimental setups;
+  these experiments result in a distribution of observations which we summarize using statistical
+  methods to eliminate or reduce measurement bias"; section 7.1.2 varies the link order and the
+  UNIX environment's size. <https://dl.acm.org/doi/10.1145/1508244.1508275>
 - [Muennighoff] N. Muennighoff et al. Scaling Data-Constrained Language Models. arXiv:2305.16264,
   2023-05-25. <https://arxiv.org/abs/2305.16264>
 - [Murray-Chiang] K. Murray, D. Chiang. Correcting Length Bias in Neural Machine Translation.
@@ -1611,6 +1634,10 @@ Dates are those of the first arXiv version unless stated otherwise.
   <https://huggingface.co/datasets/roneneldan/TinyStories>. <https://arxiv.org/abs/2305.07759>
 - [Transformer-XL] Z. Dai et al. Transformer-XL: Attentive Language Models Beyond a Fixed-Length
   Context. arXiv:1901.02860, 2019-01-09. <https://arxiv.org/abs/1901.02860>
+- [Triton 3.9] Triton 3.9.0 release notes, "Floating-point fusion default" (read on 2027-01-01):
+  "Triton 3.10 will turn off implicit floating-point fusion (multiply-add to FMA) by default. In
+  3.9, fusion stays on"; "The new `TRITON_FORCE_DISABLE_FP_FUSION=1` disables implicit fusion even
+  for kernels that request it". <https://github.com/triton-lang/triton/releases/tag/v3.9.0>
 - [TRM] A. Jolicoeur-Martineau. Less is More: Recursive Reasoning with Tiny Networks.
   arXiv:2510.04871, 2025-10-06. <https://arxiv.org/abs/2510.04871>
 - [TTT] Y. Sun et al. Learning to (Learn at Test Time): RNNs with Expressive Hidden States.

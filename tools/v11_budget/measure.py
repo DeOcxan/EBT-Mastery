@@ -18,12 +18,16 @@ of one platform is never resumed on another. A rerun skips every setting in
 hardware.jsonl or oom.jsonl; --max-hours is honoured between settings. Before the first setting it
 measures, an invocation waits for a settled machine, the 1-minute load average at or below
 --settle-load (1.5) for at most --settle-minutes (15), and records the wait in command.json
-(`common.settle`); then it runs the heat soak (`tools.v11_budget.heat_soak`, owner, 2026-12-02): the
-largest setting of the grid that fits in memory, trained for at least 10 one-minute windows and then
-until the medians of two consecutive windows differ by less than 1%, for at most 30, recorded in
-command.json (`heat_soak`), so that both runs of M1 are measured from the same thermal state. Each
-setting then reaches its own steady state before its timed steps (`step.py`), and records the
-thermal state at its start and end: NVML's temperature, SM clock and clocks event reasons.
+(`common.settle`); then, first, the heat soak (`tools.v11_budget.heat_soak`, owner, 2026-12-02):
+the largest setting of the grid that fits in memory, trained for at least 10 one-minute windows and
+then until the medians of two consecutive windows differ by less than 1%, for at most 30, recorded
+in command.json (`heat_soak`), so that both runs of M1 are measured from the same thermal state.
+The settings of each size then run in an order drawn from --order-seed
+(`common.measurement_order`; owner, 2027-01-01): the autoregressive model and the EBT at each k
+interleaved, so that the drift of a machine over the hours falls on both families alike; the
+seed is recorded in the invocation and each record holds its position. Each setting reaches its
+own steady state before its timed steps (`step.py`), and records the thermal state at its start
+and end: NVML's temperature, SM clock and clocks event reasons.
 SIGTERM and SIGHUP end the tool as Ctrl-C does, the child's process group killed, and a child whose
 parent is gone ends itself (`tools.measured_child`)."""
 
@@ -45,9 +49,13 @@ from tools.measurement import (
 from tools.v11_budget import heat_soak, machine
 from tools.v11_budget.common import (
     add_dry_run_argument,
+    add_order_argument,
     add_settle_arguments,
+    check_order,
+    measurement_order,
     read_lines,
     record_in_invocation,
+    record_order,
     run_settings,
     settle_before_first,
     sizes,
@@ -95,6 +103,16 @@ def dry_grid(args: argparse.Namespace) -> None:
     args.steps, args.comparison_sizes = args.steps[:1], []
 
 
+def size_of(fields: dict) -> tuple[int, int, int]:
+    """The group of a setting in the measured order: its size at its context."""
+    return fields["dim"], fields["depth"], fields["seq"]
+
+
+def check(args: argparse.Namespace) -> None:
+    """Before the invocation is recorded: the order of a resumed run (`common.check_order`)."""
+    check_order(args)
+
+
 def run(args: argparse.Namespace) -> bool:
     out = args.output
     if args.dry_run:
@@ -115,6 +133,7 @@ def run(args: argparse.Namespace) -> bool:
              "steady-threshold": args.steady_threshold,
              "steady-limit": args.steady_limit}  # fmt: skip
     settings = grid(args)
+    record_order(args)
     settle = settle_before_first(args)
 
     def before_first() -> None:
@@ -122,7 +141,9 @@ def run(args: argparse.Namespace) -> bool:
         settle()
         record_in_invocation(out, args.command, "heat_soak", heat_soak.soak(args, env, settings))
 
-    def setting(fields: dict):
+    def setting(position: int, fields: dict):
+        order = {"order-seed": args.order_seed, "order-position": position}
+
         def measure() -> None:
             # An out of memory or a timeout is a result, recorded in oom.jsonl.
             with contextlib.suppress(DoesNotFit):
@@ -130,7 +151,7 @@ def run(args: argparse.Namespace) -> bool:
                     out,
                     command,
                     env,
-                    {**fields, **extra},
+                    {**fields, **extra, **order},
                     args.timeout,
                     name=name(fields),
                     records=RECORDS,
@@ -140,7 +161,7 @@ def run(args: argparse.Namespace) -> bool:
         return name(fields), measure
 
     return run_settings(
-        (setting(f) for f in settings),
+        (setting(p, f) for p, f in measurement_order(settings, size_of, args.order_seed)),
         done,
         Deadline(args.max_hours),
         before_first=before_first,
@@ -163,5 +184,6 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--timeout", type=float, default=TIMEOUT, help="seconds per setting")
     add_steady_arguments(parser)
     add_settle_arguments(parser)
+    add_order_argument(parser)
     heat_soak.add_arguments(parser)
     add_dry_run_argument(parser)

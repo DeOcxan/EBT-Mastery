@@ -27,6 +27,7 @@ from pathlib import Path
 
 from equipoise.runtime import nvml
 from tools.v11_budget.discard import OWN_RECORDS
+from tools.v11_budget.energy_check import PHASES
 from tools.v11_budget.machine import THERMAL_KEY
 
 LINES = {
@@ -34,16 +35,17 @@ LINES = {
         "key", "family", "dim", "depth", "seq", "micro_batch", "steps", "rows",
         "flops_per_micro_batch", "forward_backward", "optimizer", "evaluation", "steady_state",
         "evaluation_warmup", "largest_memory_bytes", "memory_source", "conditions", "finite",
+        "order",
     },
     "oom.jsonl": {"key", "exit", "reason"},
     "latency.jsonl": {
         "key", "dim", "depth", "family", "knob", "batch", "timing", "time_to_first_character",
-        "throughput", "steady_state",
+        "throughput", "steady_state", "order",
     },
     "generation.jsonl": {
         "key", "dim", "depth", "family", "knob", "temperature", "characters",
         "seconds_per_character", "generation_flops_per_character",
-        "uncached_flops_per_character", "conditions", "steady_state",
+        "uncached_flops_per_character", "conditions", "steady_state", "order",
     },
     "flops.jsonl": {
         "setting", "family", "dim", "depth", "seq", "kind", "steps", "replay", "rows",
@@ -78,6 +80,52 @@ DOCUMENTS = {
 """The top-level fields of each JSON record: memory.json is `machine.memory_record`'s. The macOS
 memory.json of Stage 1's Mac timings (free_percent, the watermark ratios) was archived with them
 on 2026-12-03 and is no longer read (owner, 2026-12-31)."""
+ENERGY_INTERVAL = {"index", "phase", "start_seconds", "seconds", "gpu", THERMAL_KEY}
+"""One 30-s interval of energy_check.json (`energy_check.Recorder.close`)."""
+GPU_WINDOW = {"gpu_mj", "reason"}
+"""A window of the GPU's energy (`tools.energy.GpuEnergy.end`)."""
+ENERGY_CHECKS = {
+    "load_above_idle": [{"passed", "reason"}, {"passed", "gpu_load_mw", "gpu_idle_mw", "reason"}],
+    "counter_consistent": [{"passed", "reason"}, {"passed", "ratio", "tolerance", "reason"}],
+}
+"""The checks of energy_check.json (`energy_check.checks`), each failed without its numbers or
+judged with them."""
+COUNTER_CHECK = {
+    "polls", "poll_seconds", "tolerance", "counter_mj", "integrated_power_mj", "ratio",
+    "counter_consistent", "reason",
+}  # fmt: skip
+"""The check of the energy counter against the power (`tools.energy.counter_check`); null on the
+CPU. From 2027-01-01 without the counter's update period (method.md section 26.11)."""
+
+
+def energy_check_fields(record: dict) -> list[str]:
+    """Every field inside energy_check.json that differs from the current code's: its phases,
+    intervals, checks, counter check and workload (the heat soak's record, `HEAT_SOAK`), so that a
+    record of changed code never passes as current (2027-01-01)."""
+    found = []
+    if set(record["phases_seconds"]) != set(PHASES) or set(record["phases"]) != set(PHASES):
+        found.append("phases_seconds or phases: not the three phases")
+    if any(set(phase) != {"gpu_mw"} for phase in record["phases"].values()):
+        found.append("phases: a phase with other fields than gpu_mw")
+    for index, interval in enumerate(record["intervals"]):
+        if (
+            set(interval) != ENERGY_INTERVAL
+            or set(interval["gpu"]) != GPU_WINDOW
+            or set(interval[THERMAL_KEY]) != GPU_READING
+        ):
+            found.append(f"intervals[{index}]: fields differ")
+    if set(record["checks"]) != set(ENERGY_CHECKS) or any(
+        set(record["checks"][name]) not in shapes for name, shapes in ENERGY_CHECKS.items()
+    ):
+        found.append("checks: fields differ")
+    counter = record["counter_check"]
+    if counter is not None and set(counter) != COUNTER_CHECK:
+        found.append(f"counter_check: fields {sorted(set(counter) ^ COUNTER_CHECK)} differ")
+    if set(record["workload"]) != HEAT_SOAK:
+        found.append("workload: fields differ from the heat soak's record")
+    return found
+
+
 INVOCATION = {"argv", "version", "started", "code_fingerprint"}
 PLATFORM = {"torch", "device_type", "gpu"}
 """The platform an invocation ran on (`machine.invocation_platform`), recorded from 2026-12-03;
@@ -102,6 +150,9 @@ THERMAL = {"start", "end"}
 GPU_READING = {*nvml.THERMAL_FIELDS, "unread", "reason"}
 """NVML's thermal reading of a GPU on CUDA (`equipoise.runtime.nvml.thermal`): its fields,
 `throttled` among them, those it could not read (`unread`) and the reason it could read none."""
+ORDER, ORDERED = {"seed"}, {"measure", "latency"}
+"""The seed of the order of an invocation of a timing subcommand that measures settings
+(`common.record_order`), recorded from 2027-01-01."""
 DISCARDED = {"reason", "moved_to", "by"}
 """The mark of a discarded invocation (`discard.py`)."""
 TIMED = {"measure", "latency", "energy-check"}
@@ -194,8 +245,13 @@ def problems(directory: Path) -> list[str]:
                      "across platforms")  # fmt: skip
     for name, fields in DOCUMENTS.items():
         path = directory / name
-        if path.exists() and set(json.loads(path.read_text())) != fields:
+        if not path.exists():
+            continue
+        record = json.loads(path.read_text())
+        if set(record) != fields:
             found.append(f"{path}: the fields differ from {sorted(fields)}")
+        elif name == "energy_check.json":
+            found += [f"{path}: {problem}" for problem in energy_check_fields(record)]
     for name, word in TEXTS.items():
         path = directory / name
         if path.exists():
@@ -239,6 +295,7 @@ def invocation_holds(subcommand: str, invocation: dict) -> bool:
     if subcommand in TIMED and set(invocation.get("settle", SETTLE)) == GPU_SETTLE:
         optional["settle"] = GPU_SETTLE
     optional |= {"heat_soak": HEAT_SOAK} if subcommand == "measure" else {}
+    optional |= {"order": ORDER} if subcommand in ORDERED else {}
     optional |= {"discarded": DISCARDED} if subcommand in DISCARDABLE else {}
     extra = set(invocation) - INVOCATION
     return (

@@ -33,7 +33,8 @@ def test_a_phases_gpu_power_is_its_energy_in_mj_over_its_seconds_in_mw():
 def test_the_checks_are_the_gpus_load_above_idle_and_the_counter_against_power():
     phases = {"idle_before": {"gpu_mw": 20.0}, "load": {"gpu_mw": 300_000.0},
               "idle_after": {"gpu_mw": 25.0}}  # fmt: skip
-    counter = energy.counter_check([(i / 10, 300_000, 30_000 * i) for i in range(601)], [])
+    counter = energy.counter_check([(i / 10, 300_000) for i in range(601)],
+                                   {"gpu_mj": 300_000 * 60, "reason": None})  # fmt: skip
     found = energy_check.checks(phases, counter)
     assert set(found) == {"load_above_idle", "counter_consistent"}
     assert found["load_above_idle"]["passed"] and found["load_above_idle"]["gpu_idle_mw"] == 22.5
@@ -145,7 +146,7 @@ def test_an_energy_check_on_the_cpu_never_reads_a_gpus_counter(tmp_path, monkeyp
         raise AssertionError("the CPU run opened a GPU's energy counter")
 
     monkeypatch.setattr(energy_check, "GpuEnergy", refused)
-    monkeypatch.setattr(energy_check, "nvml_reader", refused)
+    monkeypatch.setattr(energy_check, "power_reader", refused)
     out = tmp_path / "stage1"
     assert main(tiny_energy_check(monkeypatch, out, fake_gpu=False)) == VERDICT_FAILED
     record = json.loads((out / "energy_check.json").read_text())
@@ -227,6 +228,24 @@ def test_the_energy_check_takes_the_cpu_and_cuda_only():
         parse(["energy-check", "out", "--device", "mps"])
 
 
+def energy_record() -> dict:
+    """A record of energy_check.json with every field of the current code, inner fields included,
+    as a CUDA energy check writes it (its values made up)."""
+    judged = {"passed": True, "reason": None}
+    return {
+        "device": "cuda", "phases_seconds": dict.fromkeys(energy_check.PHASES, 300.0),
+        "interval_seconds": 30.0, "dry": False, "gpu_reason": None,
+        "workload": dict.fromkeys(schema.HEAT_SOAK), "workload_log": [],
+        "intervals": [{"index": 0, "phase": "load", "start_seconds": 0.0, "seconds": 30.0,
+                       "gpu": {"gpu_mj": 150_000, "reason": None},
+                       "gpu_thermal": dict.fromkeys(schema.GPU_READING)}],
+        "phases": {p: {"gpu_mw": 5_000.0} for p in energy_check.PHASES},
+        "checks": {"load_above_idle": {**judged, "gpu_load_mw": 2.0, "gpu_idle_mw": 1.0},
+                   "counter_consistent": {**judged, "ratio": 1.0, "tolerance": 0.05}},
+        "counter_check": dict.fromkeys(schema.COUNTER_CHECK), "verdict": "passed",
+    }  # fmt: skip
+
+
 def test_an_energy_check_can_be_discarded_once_its_record_is_moved_out(tmp_path):
     """Its own record is energy_check.json (owner, 2026-12-03); after the discard the schema
     accepts the directory, and a rerun by other code beside the discarded invocation."""
@@ -234,8 +253,7 @@ def test_an_energy_check_can_be_discarded_once_its_record_is_moved_out(tmp_path)
     out.mkdir()
     base = {"argv": [], "version": "0", "started": "t", "code_fingerprint": "old"}
     (out / "command.json").write_text(json.dumps({"energy-check": [base]}))
-    (out / "energy_check.json").write_text(json.dumps(
-        dict.fromkeys(schema.DOCUMENTS["energy_check.json"])))  # fmt: skip
+    (out / "energy_check.json").write_text(json.dumps(energy_record()))
     argv = ["discard", str(out), "--subcommands", "energy-check", "--reason", "units",
             "--moved-to", "energy-check-x"]  # fmt: skip
     with pytest.raises(ValueError, match=r"move energy_check\.json"):
@@ -256,8 +274,50 @@ def test_an_energy_check_can_be_discarded_once_its_record_is_moved_out(tmp_path)
 def test_an_energy_check_record_of_other_fields_is_refused(tmp_path):
     out = tmp_path / "stage1"
     out.mkdir()
-    fields = dict.fromkeys(schema.DOCUMENTS["energy_check.json"])
+    fields = energy_record()
     (out / "energy_check.json").write_text(json.dumps(fields))
     assert schema.problems(out) == []
     (out / "energy_check.json").write_text(json.dumps({**fields, "extra": 1}))
     assert len(schema.problems(out)) == 1
+
+
+def changed(record: dict, path: tuple, value=None, remove: bool = False) -> dict:
+    """A copy of `record` with the field at `path` set to `value`, or removed."""
+    copy = json.loads(json.dumps(record))
+    *parents, last = path
+    inner = copy
+    for name in parents:
+        inner = inner[name]
+    if remove:
+        del inner[last]
+    else:
+        inner[last] = value
+    return copy
+
+
+@pytest.mark.parametrize(("path", "value", "remove"), [
+    (("counter_check", "update_period_seconds"), 0.098, False),
+    (("counter_check", "update_polls"), 1000, False),
+    (("counter_check", "ratio"), None, True),
+    (("intervals", 0, "gpu", "energy_mj"), 1, False),
+    (("intervals", 0, "seconds"), None, True),
+    (("intervals", 0, "gpu_thermal", "temperature_celsius"), None, True),
+    (("checks", "counter_consistent", "update_period_seconds"), 0.1, False),
+    (("checks", "load_above_idle", "gpu_idle_mw"), None, True),
+    (("phases", "load", "chip_mw"), 1.0, False),
+    (("phases_seconds", "load"), None, True),
+    (("workload", "plateau"), None, True),
+])  # fmt: skip
+def test_an_energy_check_record_with_an_unknown_or_missing_inner_field_is_refused(
+    tmp_path, path, value, remove
+):
+    """The schema reads inside energy_check.json: its counter check, checks, intervals, phases and
+    workload. A record of the code before 2027-01-01, whose counter check held the update period
+    (`update_period_seconds`, `update_polls`), is refused. Before, only the top-level fields were
+    compared, so every record here passed."""
+    out = tmp_path / "stage1"
+    out.mkdir()
+    (out / "energy_check.json").write_text(json.dumps(changed(energy_record(), path, value,
+                                                              remove)))  # fmt: skip
+    (problem,) = schema.problems(out)
+    assert problem.startswith(f"{out / 'energy_check.json'}: {path[0]}")

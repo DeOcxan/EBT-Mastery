@@ -165,7 +165,14 @@ the engine: `evaluation_v11`, `generation_v11`, `pilot`, `selection_v11`, `text8
 imports it, and none changed. Updated again on 1 January 2027 for `metrics/latency.py` alone, the
 docstring of `Conditions.free_memory_bytes` (when the free memory of a timing is read), which
 changes the three v1.1 modules that import it: `generation_v11`, `selection_v11` and
-`text8_eval`. No v1.0 experiment imports it, and none changed."""
+`text8_eval`. No v1.0 experiment imports it, and none changed. Updated again on 1 January 2027
+for `runtime/device.py` alone: TRITON_DEFAULT_FP_FUSION=1 among the CUDA settings, set, required
+and recorded, TRITON_FORCE_DISABLE_FP_FUSION refused, and the CUDA variables in one definition
+(`cuda_environment`; method.md section 26.12); through `equipoise.runtime` this changes every
+experiment that imports it, the v1.0 ones included (28 of 32; `evaluation_config`,
+`protocol_files`, `report_config` and `sample_quality` unchanged). Only CUDA is configured
+differently; the CPU and MPS paths of v1.0 are unchanged, and the reference test, rerun, guards
+the v1.0 numbers."""
 
 
 def test_every_experiment_fingerprint_is_the_recorded_one():

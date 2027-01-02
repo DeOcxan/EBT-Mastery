@@ -4437,6 +4437,15 @@ null with the reason, never a default. On the Mac, until 3 December 2026, the re
 macOS thermal pressure level (the Darwin notification `com.apple.system.thermalpressurelevel`,
 read through libSystem, as [Bazel thermal] reads it); its reader was removed on 31 December
 2026 with every other part that measured v1.1 on macOS (owner).
+On a GeForce GPU the SM clock, not the slowdown flag, shows what heat does to a timing: GPU Boost
+raises the clocks "when sufficient power and thermal headroom are available" ([GPU Boost]) and "If
+the GPU cannot safely run at the selected clocks, for example due to thermal or power reasons, it
+will dynamically lower the clocks" ([GPU Boost]), so a clock lowered by heat need not raise
+`thermal_slowdown`. The comparisons therefore show the clock at each timing's start and end (below).
+Neither NVIDIA source states at which temperature the clock begins to fall on an RTX 4090. That
+generation does not heat the GPU, the reason M6 and M7 have no heat soak, rests on the Mac's
+evidence of 2 December 2026 and is not verified on the RTX 4090: it is judged from the clocks of the
+first pod records.
 
 **The steady state of a setting** (`tools/measurement.py: steady_state`, the one implementation
 M1 and M6/M7 share) follows [Georges] section 4.2: before a setting's timed calls, its own
@@ -4460,6 +4469,34 @@ the fixed warm-up of before (M1's 2 training steps, M6's 10 calls, M7's 1 call);
 evaluation keeps its 2 warm-up calls (`--evaluation-warmup`), since the rule of M1 compares the
 forward-backward medians.
 
+**The order of the settings** (owner, 2027-01-01). Within each size (and context), M1 runs the
+autoregressive model and the EBT at each k, and M6 and M7 run both families, every knob, batch size
+and length and each setting's timings, in an order drawn from a fixed seed
+(`tools/v11_budget/common.py: measurement_order`, the one function both share; `--order-seed`,
+default 0); the sizes keep their given order, and M1's heat soak still comes first. Until 1 January
+2027 every size ran the autoregressive model first and the EBT after it, and an M6 setting's ten
+timings ran in a row, so a drift of the machine over the hours of a run (its load, its clock) fell
+on one family and never between the timings compared. The order follows the practice [Mytkowicz]
+call experimental setup randomization, which "runs each experiment in many different experimental
+setups; these experiments result in a distribution of observations which we summarize using
+statistical methods to eliminate or reduce measurement bias" (section 1); their setups vary the link
+order and the UNIX environment's size (section 7.1.2), and here the setting's place in the hours of
+a run is the factor varied. The seed is recorded in each invocation in `command.json` and each
+record holds it with the setting's position, so the order can be reproduced; a resumed run, which
+skips the settings already recorded, continues the same order, and a resume with another seed is
+refused.
+
+**What each timing holds** (2027-01-01). M1's optimizer part holds, besides the clipping and the
+optimizer step, the work the objective does once per optimizer step: the EBT's store of its rows in
+the replay buffer (`step.py: Training.step`; nothing for the autoregressive model). Every training
+step of the EBT does that work; until 1 January 2027 the clock stopped before it, the next step's
+first synchronization absorbed its GPU work, and the EBT's step looked cheaper than it is. In M6 and
+M7 one untimed call of the same workload follows each timing's peak reset, before its timed calls
+(`latency.py: WARMUP`): the reset releases what the caching allocator held after the steady state
+("Calling `empty_cache()` releases all unused cached memory from PyTorch so that those can be used
+by other GPU applications", [PyTorch CUDA semantics], "Memory management"), and until 1 January 2027
+the first timed call of every timing filled it afresh.
+
 **The heat soak of M1** (`tools/v11_budget/heat_soak.py`). The evidence shows training load
 heating the machine to heavy within minutes and generation not heating it, so M1 alone starts
 from a heat soak: after the wait for an idle GPU and before the first setting of each
@@ -4479,9 +4516,15 @@ at its end) and whether the plateau was reached; when it was not, M1 is measured
 of M1 start this way, so that A and B are measured from the same state. A dry run runs the heat
 soak for one window only, recorded as dry.
 
-**Unchanged.** M1's repeatability rule (every setting within 10%, or out of memory in both), and
-`compare-m1`, which now also prints each setting's GPU temperatures (start→end, "!" under a
-thermal slowdown, "?" where not read) and steady-state flags in both runs.
+**The comparisons.** M1's repeatability rule is unchanged (every setting within 10%, or out of
+memory in both). `compare-m1` prints each setting's GPU temperatures (start→end, "!" under a thermal
+slowdown, "?" where not read), its SM clock at start and end, marked "↓" where it fell by more than
+5% (`machine.CLOCK_DROP`, this project's convention, half of C6's 10% floor), and steady-state flags
+in both runs; the M6 section of M1b's report shows, per setting, the SM clock of the timing whose
+clock fell most, marked the same way. Where the two runs of a comparison, or M6's timings, ran on
+GPUs of different UUIDs, a CRITICAL line names every UUID and the comparison goes on: nothing is
+refused (owner, 2027-01-01). The benchmark runs on one pod without a stop, so the case has not
+happened; its handling is added only if it does.
 
 ### 26.11 Energy per character (item 23, option 3)
 
@@ -4517,13 +4560,14 @@ grid that fits in memory, in its own process. Per 30-s interval it records the G
 its thermal state at the interval's end; it writes `energy_check.json` once, and its invocation
 in `command.json` (argv, code fingerprint, the wait). Its checks, this project's conventions
 (owner, 2026-12-02 and 2026-12-03): the GPU's mean power under load above its idle power (the
-mean of the two idle phases), and two properties of the counter itself:
+mean of the two idle phases), and the counter against the power:
 
-- the counter against power: over the load phase, from the start of the workload's child
-  process (its start-up included, before the GPU is busy) to its end, it polls
+- over the load phase, from the start of the workload's child process (its start-up included,
+  before the GPU is busy) to its end, the check reads the counter twice, at the phase's start and
+  at its end (one window of `GpuEnergy`; `tools/energy.py: CounterCheck`), and between them polls
   `nvmlDeviceGetPowerUsage` ("power usage for this GPU in milliwatts and its associated circuitry
-  (e.g. memory)") every 0.1 s, integrates it by the trapezoid rule over the polls and records the
-  ratio of the counter's difference to that integral. The span is not all under load; the ratio
+  (e.g. memory)") every 0.1 s only, integrates it by the trapezoid rule over the polls and records
+  the ratio of the counter's difference to that integral. The span is not all under load; the ratio
   is still valid, since both sides integrate the same span, whatever the GPU did in it. A poll
   that raises ends the check: its type and message are recorded as the reason and
   `counter_consistent` is false, never judged on a partial span. `counter_consistent` holds
@@ -4531,10 +4575,43 @@ mean of the two idle phases), and two properties of the counter itself:
   Kepler GPUs the reading is accurate to within +/- 5% of current power draw. On Ampere (except
   GA100) or newer GPUs, the API returns power averaged over 1 sec interval" ([NVML API]). NVML
   states no accuracy for later architectures, so the ±5% of its only statement is the tolerance;
-  a counter that is not consistent fails the check's verdict;
-- the counter's update period: the counter polled every 5 ms for the first 5 s of the load
-  phase, the median interval between its changes recorded (`tools/energy.py: CounterCheck`), so
-  that no window is shorter than the counter's own resolution.
+  a counter that is not consistent fails the check's verdict.
+
+The check establishes that the counter and the polled power agree with each other, an internal
+consistency, not that either is accurate: a rented pod has no external meter. [Energy meters]
+found, on one card, "With no other reader the counter reads 1.4-3.2% above the measured DC power
+between 168 and 289 W; neither instrument is calibrated". The energy figures of v1.1 are the
+counter's, with this limit stated.
+
+The check reads the counter at the two ends only because reading it often makes it lose energy on
+consumer GPUs. Until 1 January 2027 it read the counter with every power poll, and every 5 ms for
+the first 5 s, and it failed on an RTX 4090 (driver 595.112.13): a ratio of 0.849 in the dry run
+(load 52 W) and 0.894 in the full check (332 W). Three probes on the same GPU, each a 60-s window
+of a steady load of matrix products, found the cause:
+
+| Counter read | Power polled | Counter over integrated power |
+|---|---|---|
+| every 0.1 s | every 0.1 s | 0.8922 |
+| at the window's two ends | every 0.1 s | 0.9997 |
+| at the window's two ends | every 1 s | 1.0003 |
+
+The first ratio is the same against `nvmlDeviceGetPowerUsage`, NVML_FI_DEV_POWER_AVERAGE and
+NVML_FI_DEV_POWER_INSTANT, so it is the counter that falls short, not the power. The literature
+finds the same: "On the RTX 4090 the counter's increment falls below integrated NVML power by
+95.4% at 0.5 ms, 75.6% at 10 ms, 13.3% at 100 ms and 1.6% at 1 s; the RTX 5060 Ti behaves alike;
+the A100 agrees within about 0.2% at every interval" (the measurements of [Dauner], as [Energy
+meters] reports them), and "With no other reader, the increment of the NVML energy counter and the
+integral of GetPowerUsage agree within 0.1% over 60 s windows" ([Energy meters], on an RTX 5080).
+The loss also reaches a process that reads the counter only at its window's ends while another
+polls it ([Energy meters]), so nothing else may poll the counter during a measurement. The
+energy check's own windows do read it during the load phase, twice at the end of each 30-s interval
+(the end of one window and the start of the next): at the 1.6 to 3.5 J per read that [Energy
+meters] measured, at most 7 J of the about 10 000 J of an interval at 332 W, under 0.1%.
+
+The counter's update period is not measured: finding it takes the fast polls that make the counter
+lose energy. [Energy meters] reports that "The counter updates every 100.0 ms", and the check
+before this change measured 0.098 s on the RTX 4090; every energy figure of v1.1 covers a window of
+at least 30 s, of which 0.1 s is under 0.4%.
 
 Zeus reaches the GPU through its daemon when ZEUSD_SOCK_PATH or ZEUSD_HOST_PORT is set ("Tries
 `ZEUSD_SOCK_PATH` (UDS) first, then `ZEUSD_HOST_PORT` (TCP)", `zeus/utils/zeusd.py`, Zeus
@@ -4606,12 +4683,24 @@ On CUDA it applies, before any work on the device:
   `set_float32_matmul_precision`) are never used, since "we do not support to use mix of old and
   new settings" ([PyTorch CUDA semantics]), and the settings are read back through the same
   attributes;
-- no environment override of TF32: `configure_cuda` refuses to run when
+- TRITON_DEFAULT_FP_FUSION=1, set, required and recorded as CUBLAS_WORKSPACE_CONFIG is: Triton's
+  implicit fusion of a multiply and an add into one FMA stays on, as the pinned Triton 3.9.0 has
+  it by default. "Triton 3.10 will turn off implicit floating-point fusion (multiply-add to FMA) by
+  default. In 3.9, fusion stays on, and Triton warns once per process when it compiles a kernel
+  that does not set `enable_fp_fusion`. Set `TRITON_DEFAULT_FP_FUSION=0` to adopt the 3.10 default
+  now, or `=1` to keep fusion and silence the warning" ([Triton 3.9]); unset, a numerical setting
+  of a run would be unrecorded and would change with Triton's version. v1.1 compiles nothing
+  itself: PyTorch 2.15 computes `aten::bmm` on CUDA with a Triton kernel of its own when it is an
+  outer product, (B, M, 1) by (B, 1, N) (`torch/_native/ops/bmm_outer_product`). Such a product
+  is the attention of the autoregressive model over a single position: the prefill of M6's
+  one-character prompt. That kernel only multiplies, so fusion does not change its numbers;
+- no environment override of these settings: `configure_cuda` refuses to run when
   TORCH_ALLOW_TF32_CUBLAS_OVERRIDE ("If set to `1`, forces TF32 enablement, overrides
   `set_float32_matmul_precision` setting") or NVIDIA_TF32_OVERRIDE ("If set to `0`, disables
   TF32 globally across all kernels, overriding all PyTorch settings"; [PyTorch CUDA semantics];
   cuBLAS: it "will override any defaults or programmatic configuration of NVIDIA libraries",
-  [cuBLAS reproducibility]) is set, to any value, since either would make the recorded settings
+  [cuBLAS reproducibility]) or TRITON_FORCE_DISABLE_FP_FUSION (it "disables implicit fusion even
+  for kernels that request it", [Triton 3.9]) is set, to any value, since either would make the recorded settings
   untrue;
 - the device must be one the installed PyTorch has kernels for: `torch.cuda.get_arch_list()` is
   recorded with the architecture whose code the device runs, the highest sm_XY of its major
@@ -4699,7 +4788,8 @@ watermark ratios and macOS's free memory it measured with (`tools/text_budget.py
 **The CUDA suite** (pytest marker `cuda`, skipped without CUDA): the settings applied and
 recorded; each timing's and each training run's own memory peak; deterministic mode raising on a nondeterministic operation; no TF32 (a float32 product
 within float32 rounding of float64); the key-value cache against the uncached logits; the W1
-checks with the MPS tolerance of section 27.3; NVML and the energy counter read for real; one
+checks with the MPS tolerance of section 27.3; the functions of the installed nvidia-ml-py that
+this code calls; NVML and the energy counter read for real; one
 short training run of each family repeated bitwise; and one M1 setting in its own process.
 
 ## 27. W1 of the text families (v1.1)

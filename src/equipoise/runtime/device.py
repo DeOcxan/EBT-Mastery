@@ -20,8 +20,10 @@ section 26.12):
   nor read: "We suggest to use the new settings for better control. And we do not support to use
   mix of old and new settings." (PyTorch 2.15, CUDA semantics, "TensorFloat-32 (TF32) on Ampere
   (and later) devices");
-- the two variables that override those settings from the environment must be unset
-  (`TF32_OVERRIDES`).
+- TRITON_DEFAULT_FP_FUSION=1 (`TRITON_FP_FUSION`, whose source is quoted there), set as
+  CUBLAS_WORKSPACE_CONFIG is, so that the kernels PyTorch compiles through Triton never run on
+  an unset default;
+- the variables that override those settings from the environment must be unset (`OVERRIDES`).
 
 `device_settings` reads them back, with the GPU's identity (`gpu_identity`: name, SM count,
 compute capability, CUDA and cuDNN; the UUID and the driver are recorded beside it, never
@@ -48,6 +50,19 @@ CUBLAS_WORKSPACE_VARIABLE, CUBLAS_WORKSPACE = "CUBLAS_WORKSPACE_CONFIG", ":4096:
 reproducibility"; docs/numerics.md [S8]). cuBLAS reads it when it allocates its workspace;
 `configure_cuda` requires it before CUDA initializes, which is earlier, so that no workspace is
 ever allocated without it."""
+TRITON_FP_FUSION_VARIABLE, TRITON_FP_FUSION = "TRITON_DEFAULT_FP_FUSION", "1"
+"""Triton's floating-point fusion (multiply-add to FMA), kept as the pinned Triton 3.9.0 has it by
+default: "Triton 3.10 will turn off implicit floating-point fusion (multiply-add to FMA) by
+default. In 3.9, fusion stays on, and Triton warns once per process when it compiles a kernel
+that does not set `enable_fp_fusion`. Set `TRITON_DEFAULT_FP_FUSION=0` to adopt the 3.10 default
+now, or `=1` to keep fusion and silence the warning." (Triton 3.9.0 release notes). PyTorch 2.15
+computes an outer-product `aten::bmm` on CUDA with such a kernel
+(`torch/_native/ops/bmm_outer_product`; method.md section 26.12)."""
+CUDA_ENVIRONMENT = {
+    CUBLAS_WORKSPACE_VARIABLE: CUBLAS_WORKSPACE,
+    TRITON_FP_FUSION_VARIABLE: TRITON_FP_FUSION,
+}
+"""The environment variables every CUDA process of this project runs with (`cuda_environment`)."""
 FP32_PRECISION = "ieee"
 """The `fp32_precision` of every setting: "`ieee` uses FP32 for internal computation, while
 `tf32` allows TF32 for internal computation" (PyTorch 2.15, CUDA semantics, TF32 section)."""
@@ -62,12 +77,16 @@ FP32_PRECISION_SETTINGS = {
 `torch.backends.fp32_precision`, `torch.backends.cuda.matmul.fp32_precision`,
 `torch.backends.cudnn.fp32_precision`, `torch.backends.cudnn.conv.fp32_precision` and
 `torch.backends.cudnn.rnn.fp32_precision`, as (backend, operator) under `torch.backends`."""
-TF32_OVERRIDES = ("TORCH_ALLOW_TF32_CUBLAS_OVERRIDE", "NVIDIA_TF32_OVERRIDE")
-"""Environment variables that override the TF32 settings, refused when set to any value:
+OVERRIDES = (
+    "TORCH_ALLOW_TF32_CUBLAS_OVERRIDE", "NVIDIA_TF32_OVERRIDE", "TRITON_FORCE_DISABLE_FP_FUSION",
+)  # fmt: skip
+"""Environment variables that override the settings, refused when set to any value:
 TORCH_ALLOW_TF32_CUBLAS_OVERRIDE "If set to `1`, forces TF32 enablement, overrides
 `set_float32_matmul_precision` setting." and NVIDIA_TF32_OVERRIDE "If set to `0`, disables TF32
 globally across all kernels, overriding all PyTorch settings." (PyTorch 2.15, CUDA Environment
-Variables); any value is refused, so that what runs is what `fp32_precision` reads back."""
+Variables); TRITON_FORCE_DISABLE_FP_FUSION, which "disables implicit fusion even for kernels that
+request it" (Triton 3.9.0 release notes). Any value is refused, so that what runs is what the
+recorded settings say."""
 RECORDED_VARIABLES = (
     "CUDA_LAUNCH_BLOCKING", "PYTORCH_CUDA_ALLOC_CONF", "PYTORCH_ALLOC_CONF",
     "CUDA_VISIBLE_DEVICES", "CUDA_DEVICE_ORDER",
@@ -105,27 +124,30 @@ def precision_holder(backend: str, operator: str | None):
     return holder if operator is None else getattr(holder, operator)
 
 
+def cuda_environment(environ=os.environ) -> dict[str, str]:
+    """`CUDA_ENVIRONMENT`; ValueError when `environ` holds another value of one of them."""
+    for name, value in CUDA_ENVIRONMENT.items():
+        if environ.get(name, value) != value:
+            raise ValueError(f"{name}={environ[name]!r}; this project runs with {value!r}")
+    return dict(CUDA_ENVIRONMENT)
+
+
 def configure_cuda(environ=os.environ) -> None:
     """Apply the CUDA settings of the module docstring; RuntimeError when CUDA is not available,
-    when a TF32 override is set (`TF32_OVERRIDES`) or when CUDA was initialized before
-    CUBLAS_WORKSPACE_CONFIG was set, ValueError when it holds another value."""
+    when an override is set (`OVERRIDES`) or when CUDA was initialized before a variable
+    of `CUDA_ENVIRONMENT` was set, ValueError when one holds another value."""
     if not torch.cuda.is_available():
         raise RuntimeError("the CUDA backend is not available on this machine")
-    overrides = [f"{name}={environ[name]!r}" for name in TF32_OVERRIDES if name in environ]
+    overrides = [f"{name}={environ[name]!r}" for name in OVERRIDES if name in environ]
     if overrides:
-        raise RuntimeError(f"{', '.join(overrides)} set: it overrides the TF32 settings; unset it")
-    found = environ.get(CUBLAS_WORKSPACE_VARIABLE)
-    if found is None:
-        if torch.cuda.is_initialized():
+        raise RuntimeError(f"{', '.join(overrides)} set: it overrides the CUDA settings; unset it")
+    for name, value in cuda_environment(environ).items():
+        if name not in environ and torch.cuda.is_initialized():
             raise RuntimeError(
-                f"CUDA was initialized before {CUBLAS_WORKSPACE_VARIABLE} was set: set "
-                f"{CUBLAS_WORKSPACE_VARIABLE}={CUBLAS_WORKSPACE} before CUDA initializes"
+                f"CUDA was initialized before {name} was set: set {name}={value} before CUDA "
+                "initializes"
             )
-        environ[CUBLAS_WORKSPACE_VARIABLE] = CUBLAS_WORKSPACE
-    elif found != CUBLAS_WORKSPACE:
-        raise ValueError(
-            f"{CUBLAS_WORKSPACE_VARIABLE}={found!r}; this project runs with {CUBLAS_WORKSPACE!r}"
-        )
+        environ[name] = value
     torch.use_deterministic_algorithms(True)
     torch.backends.cudnn.benchmark = False
     torch.backends.cudnn.deterministic = True
@@ -134,13 +156,14 @@ def configure_cuda(environ=os.environ) -> None:
 
 
 def cuda_settings(environ=os.environ) -> dict:
-    """The CUDA settings as PyTorch reports them now, and CUBLAS_WORKSPACE_CONFIG."""
+    """The CUDA settings as PyTorch reports them now, and the variables of `CUDA_ENVIRONMENT`."""
     return {
         "deterministic_algorithms": torch.are_deterministic_algorithms_enabled(),
         "deterministic_warn_only": torch.is_deterministic_algorithms_warn_only_enabled(),
         "cudnn_benchmark": torch.backends.cudnn.benchmark,
         "cudnn_deterministic": torch.backends.cudnn.deterministic,
         "cublas_workspace_config": environ.get(CUBLAS_WORKSPACE_VARIABLE),
+        "triton_default_fp_fusion": environ.get(TRITON_FP_FUSION_VARIABLE),
         **{name: precision_holder(*where).fp32_precision
            for name, where in FP32_PRECISION_SETTINGS.items()},
     }  # fmt: skip
@@ -152,6 +175,7 @@ CONFIGURED = {
     "cudnn_benchmark": False,
     "cudnn_deterministic": True,
     "cublas_workspace_config": CUBLAS_WORKSPACE,
+    "triton_default_fp_fusion": TRITON_FP_FUSION,
     **dict.fromkeys(FP32_PRECISION_SETTINGS, FP32_PRECISION),
 }
 """The CUDA settings `configure_cuda` applies, as `cuda_settings` reads them back."""

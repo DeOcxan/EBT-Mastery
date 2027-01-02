@@ -11,7 +11,8 @@ The family is built as a v1.1 run builds it (`FamilyAdapter.family_config` with 
 fixed k = K, and an effective batch of B fresh rows, so the replay buffer holds 3 B rows), on random
 tokens (`Training`). Each step prepares one micro-batch of B fresh rows (with ⌊0.5 B⌋ replayed rows
 once the buffer holds them: the steady state, 1.5 rows per fresh row), runs its forward and backward
-pass (timed), then the clipping and the optimizer step (timed apart). Before the timed steps the
+pass (timed), then the clipping, the optimizer step and the replay buffer's store (timed apart,
+`Training.step`). Before the timed steps the
 setting reaches its steady state (`tools.measurement.steady_state`, owner, 2026-12-02): steps are
 run until the coefficient of variation of the last 10 forward-backward times is below 0.02, for at
 most 30 steps, which also fills the buffer; the record holds the steps run, the final coefficient
@@ -52,7 +53,7 @@ from equipoise.training.accumulate import backward_share, micro_parts, trainable
 from equipoise.training.optimizer import adamw
 from tools.measurement import add_steady_arguments, steady_state
 from tools.v11_budget import machine
-from tools.v11_budget.common import conditions_of
+from tools.v11_budget.common import conditions_of, order_record
 
 CANDIDATE = {"learning_rate": 1e-3, "step_size": 0.5}
 """Hyperparameters of the measured runs: they change no product and no memory."""
@@ -113,8 +114,12 @@ class Training:
         self.largest = 0
 
     def step(self) -> Step:
-        """One micro-batch of fresh random rows: forward and backward (timed), then the clipping
-        and the optimizer step (timed apart), the device synchronized before every clock read."""
+        """One micro-batch of fresh random rows: forward and backward (timed), then the clipping,
+        the optimizer step and the work the objective does once per optimizer step (`complete`:
+        the EBT stores its rows in the replay buffer; nothing for the autoregressive model), timed
+        apart, the device synchronized before every clock read. Every training step of the EBT
+        does that work, so the optimizer part holds it (owner, 2027-01-01); before, the clock
+        stopped before it and the next step's first synchronization absorbed its GPU work."""
         args, device, objective = self.args, self.device, self.objective
         batch = random_batch(args.batch, args.seq, args.vocabulary, self.generator, device)
         synchronize(device)
@@ -129,9 +134,9 @@ class Training:
         middle = time.perf_counter()
         torch.nn.utils.clip_grad_norm_(self.parameters, GRADIENT_CLIP)
         self.optimizer.step()
+        objective.complete(prepared, done)
         synchronize(device)
         end = time.perf_counter()
-        objective.complete(prepared, done)
         self.largest = max(self.largest, memory_size(memory_snapshot(device)))
         return Step(middle - start, end - middle, prepared, done)
 
@@ -184,6 +189,8 @@ def measure(args: argparse.Namespace) -> dict:
         "conditions": {**conditions_of(device, args.batch, args.seq),
                        machine.THERMAL_KEY: {"start": begun, "end": ended}},
         "finite": all(math.isfinite(part.loss.item()) for part in timed.done),
+        "order": None if args.order_seed is None else order_record(args.order_seed,
+                                                                   args.order_position),
     }  # fmt: skip
 
 
@@ -208,6 +215,10 @@ def parse(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--evaluation-warmup", type=int, default=2,
                         help="untimed evaluation calls before the timed ones")  # fmt: skip
     parser.add_argument("--repeats", type=int, default=5)
+    parser.add_argument("--order-seed", type=int, default=None,
+                        help="the seed of M1's order (`common.measurement_order`)")  # fmt: skip
+    parser.add_argument("--order-position", type=int, default=None,
+                        help="this setting's position in M1's order")  # fmt: skip
     add_steady_arguments(parser)
     return parser.parse_args(argv)
 

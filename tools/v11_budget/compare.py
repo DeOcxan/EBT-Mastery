@@ -6,8 +6,12 @@ A and B are two M1 directories (hardware.jsonl, oom.jsonl), for example a unit's
 outside the repository. Per setting: the ratio B / A of the forward-backward medians, the
 1-minute load average each was measured at, the thermal state at the start and end of each (the
 GPU's temperature in °C, marked "!" under a thermal slowdown; "?" where it could not be read, "—"
-in a record without it) and whether each reached its steady state (owner, 2026-12-02), and
-whether the ratio lies within 10%; then whether every setting agrees. M1 counts as repeatable when
+in a record without it), the SM clock at the start and end of each, marked "↓" where it fell by
+more than `machine.CLOCK_DROP` (on a GeForce GPU the clock shows heat before any slowdown flag;
+2027-01-01), and whether each reached its steady state (owner, 2026-12-02), and whether the ratio
+lies within 10%; then whether every setting agrees. A CRITICAL line first names the GPUs when the
+two runs' timings ran on more than one (`machine.different_gpus`; owner, 2027-01-01): the
+comparison goes on. M1 counts as repeatable when
 every setting of either run was measured in both with its ratio within 10% (1 / 1.1 to 1.1, the C6
 floor of `latency.repeatability`), or ran out of memory in both. It reads only; it writes nothing.
 """
@@ -15,6 +19,7 @@ floor of `latency.repeatability`), or ran out of memory in both. It reads only; 
 import math
 from pathlib import Path
 
+from tools.v11_budget import machine
 from tools.v11_budget.common import read_lines
 
 TOLERANCE = 1.1
@@ -60,6 +65,9 @@ def compare_m1(first: Path, second: Path) -> dict:
             row[f"{side}_median"] = record["forward_backward"]["median"] if record else None
             row[f"{side}_load"] = record["conditions"]["load_average"][0] if record else None
             row[f"{side}_thermal"] = thermal(record)
+            row[f"{side}_clock"] = machine.clock_label(
+                ((record or {}).get("conditions") or {}).get(machine.THERMAL_KEY)
+            )
             row[f"{side}_steady"] = (record.get("steady_state") or {}).get("steady") if record \
                 else None  # fmt: skip
             status.append("measured" if record else failed.get(key, "missing"))
@@ -71,7 +79,10 @@ def compare_m1(first: Path, second: Path) -> dict:
             row["ratio"] = None
             row["within"] = status[0] == status[1] and status[0] != "missing"
         rows.append(row)
-    return {"rows": rows, "repeatable": bool(rows) and all(r["within"] for r in rows)}
+    uuids = {side: {u for r in measured.values() if (u := machine.gpu_uuid(r["conditions"]))}
+             for (measured, _), side in zip(runs, ("A", "B"), strict=True)}  # fmt: skip
+    return {"rows": rows, "repeatable": bool(rows) and all(r["within"] for r in rows),
+            "different_gpus": machine.different_gpus(uuids)}  # fmt: skip
 
 
 def text(result: dict, first: Path, second: Path) -> str:
@@ -82,11 +93,12 @@ def text(result: dict, first: Path, second: Path) -> str:
         return "—" if value is None else ("yes" if value else "no")
 
     lines = [
+        *([result["different_gpus"]] if result["different_gpus"] else []),
         f"A: {first}",
         f"B: {second}",
         "| setting | A median (s) | B median (s) | B / A | A load | B load | A thermal | "
-        "B thermal | A steady | B steady | within 10% |",
-        "|---|---|---|---|---|---|---|---|---|---|---|",
+        "B thermal | A SM clock | B SM clock | A steady | B steady | within 10% |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for row in result["rows"]:
         ratio = (
@@ -97,6 +109,7 @@ def text(result: dict, first: Path, second: Path) -> str:
             f"{number(row['second_median'], '.4f')} | {ratio} | "
             f"{number(row['first_load'], '.2f')} | {number(row['second_load'], '.2f')} | "
             f"{row['first_thermal'] or '—'} | {row['second_thermal'] or '—'} | "
+            f"{row['first_clock'] or '—'} | {row['second_clock'] or '—'} | "
             f"{flag(row['first_steady'])} | {flag(row['second_steady'])} | "
             f"{'yes' if row['within'] else 'no'} |"
         )

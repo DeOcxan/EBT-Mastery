@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from tools import measurement
-from tools.v11_budget import heat_soak, schema
+from tools.v11_budget import heat_soak, latency, schema
 from tools.v11_budget import measure as measure_module
 from tools.v11_budget.__main__ import main
 from tools.v11_budget.__main__ import parse as v11_main_parse
@@ -253,7 +253,7 @@ def test_every_m6_timing_and_m7_batch_records_its_steady_state_and_its_thermal_l
     for record in read_lines(out / "latency.jsonl"):
         for kind in ("time_to_first_character", "throughput"):
             assert 10 <= record["steady_state"][kind]["iterations"] <= 30
-            assert record[kind]["warmup"] == 0 and record[kind]["repeats"] == 2
+            assert record[kind]["warmup"] == latency.WARMUP == 1 and record[kind]["repeats"] == 2
             assert set(record[kind]["conditions"]["gpu_thermal"]) == {"start", "end"}
     for record in read_lines(out / "generation.jsonl"):
         assert set(record["steady_state"]) == set(record["conditions"]) == {"1", "2"}
@@ -292,10 +292,10 @@ def test_compare_m1_prints_each_runs_thermal_levels_and_steady_flags(tmp_path, c
     first, second = run("a", (50, 61), True), run("b", (72, None), False)
     assert main(["compare-m1", str(first), str(second)]) == 0
     printed = capsys.readouterr().out
-    assert "| A thermal | B thermal | A steady | B steady | within 10% |" in printed
+    assert "| A thermal | B thermal | A SM clock | B SM clock | A steady | B steady |" in printed
     assert (
-        "| s1 | 1.0000 | 1.0000 | 1.000 | 1.00 | 1.00 | 50→61 °C | 72→? °C | yes | no | yes |"
-        in printed
+        "| s1 | 1.0000 | 1.0000 | 1.000 | 1.00 | 1.00 | 50→61 °C | 72→? °C | 2520→2520 MHz "
+        "| 2520→2520 MHz | yes | no | yes |" in printed
     )
 
 

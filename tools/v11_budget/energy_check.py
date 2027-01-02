@@ -21,10 +21,15 @@ or failed:
 - `load_above_idle`: under load, the GPU's mean power above its idle power (the mean of the two
   idle phases); a phase with any interval whose energy was not read has no mean power, so the
   check fails: incomplete energy data stops the check, never averaged over (`phase_gpu`);
-- `counter_consistent`: over the load phase the counter's difference against
-  `nvmlDeviceGetPowerUsage` polled every 0.1 s and integrated over the same span, within NVML's ±5%
-  (`tools.energy.CounterCheck`, `tools.energy.POWER_ACCURACY`), with the counter's update period,
-  the median interval between its changes when polled every 5 ms for 5 s.
+- `counter_consistent`: over the load phase the counter's difference between the phase's two ends
+  against `nvmlDeviceGetPowerUsage` polled every 0.1 s and integrated over the same span, within
+  NVML's ±5% (`tools.energy.CounterCheck`, `tools.energy.POWER_ACCURACY`); the check does not read
+  the counter between the two ends, since frequent reads make it lose energy (method.md section
+  26.11).
+
+Both checks are of internal consistency: that the counter moves with the load and agrees with the
+polled power, not that either is accurate, since a rented pod has no external meter (method.md
+section 26.11).
 
 It refuses to start when Zeus would read through its daemon (`tools.energy.require_no_zeusd`). The
 record's `verdict` is "failed" when any check failed. It writes energy_check.json once, with the
@@ -46,7 +51,7 @@ from pathlib import Path
 
 from equipoise.experiments.cli import V1_1_DEVICES
 from equipoise.results import read_json, write_json
-from tools.energy import CounterCheck, GpuEnergy, NoGpuEnergy, nvml_reader, require_no_zeusd
+from tools.energy import CounterCheck, GpuEnergy, NoGpuEnergy, power_reader, require_no_zeusd
 from tools.measurement import exit_on_signals
 from tools.v11_budget import heat_soak, machine, measure
 from tools.v11_budget.common import (
@@ -187,7 +192,7 @@ def run(args: argparse.Namespace) -> bool:
 
     thread = threading.Thread(target=load, daemon=True)  # a signal ends this process: the child too
     polling = None if kind != "cuda" else CounterCheck(
-        partial(nvml_reader, machine.device_index(args.device)))  # fmt: skip
+        recorder.gpu, partial(power_reader, machine.device_index(args.device)))  # fmt: skip
     pollers = [] if polling is None else [threading.Thread(target=polling.run, daemon=True)]
     thread.start()
     for poller in pollers:

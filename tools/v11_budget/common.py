@@ -8,8 +8,9 @@ the first setting of an invocation (`settle`; owner, 2026-11-30; on CUDA the GPU
 import argparse
 import dataclasses
 import os
+import random
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Hashable, Iterable, Sequence
 from pathlib import Path
 
 import torch
@@ -232,6 +233,63 @@ def settle_before_first(args: argparse.Namespace) -> Callable[[], None]:
         record_settle(args.output, args.command, record)
 
     return wait
+
+
+ORDER_SEED = 0
+"""The seed of the order in which the timing subcommands measure their settings
+(`measurement_order`; owner, 2027-01-01), recorded in each invocation and each record."""
+
+
+def measurement_order(
+    settings: Sequence, group: Callable[[object], Hashable], seed: int
+) -> list[tuple[int, object]]:
+    """The settings in the order they are measured, each with its position in it: in groups of
+    equal `group` (the model size), the groups in their given order, the settings of each group in
+    an order drawn from `seed`, so that the drift of a machine over the hours of a run falls on
+    both families alike (setup randomization: "runs each experiment in many different
+    experimental setups", Mytkowicz et al. 2009, section 1; owner, 2027-01-01). The order is the
+    same for the same settings and seed, so a resumed run, which skips the settings already
+    recorded, continues it. It is drawn as sort keys from `random.Random(seed).random()`, whose
+    sequence Python keeps for a seed ("The generator's random() method will continue to produce
+    the same sequence when the compatible seeder is given the same seed", Python 3.12, `random`,
+    "Notes on Reproducibility"), which `shuffle` is not promised to."""
+    draw = random.Random(seed)
+    ordered = []
+    for key in dict.fromkeys(group(setting) for setting in settings):
+        members = [setting for setting in settings if group(setting) == key]
+        keys = [draw.random() for _ in members]
+        ordered += [members[i] for i in sorted(range(len(members)), key=keys.__getitem__)]
+    return list(enumerate(ordered))
+
+
+def order_record(seed: int, position: int) -> dict:
+    """What each record of a timing subcommand holds of its order: the seed and its position."""
+    return {"seed": seed, "position": position}
+
+
+def add_order_argument(parser: argparse.ArgumentParser) -> None:
+    """--order-seed, of the timing subcommands measure and latency (`measurement_order`)."""
+    parser.add_argument("--order-seed", type=int, default=ORDER_SEED,
+                        help="the seed of the order of the settings within each size")  # fmt: skip
+
+
+def check_order(args: argparse.Namespace) -> None:
+    """Before the invocation is recorded: ValueError if a live invocation of args.command in the
+    directory measured in the order of another seed, since a resumed run must continue the same
+    order."""
+    path = args.output / COMMANDS
+    recorded = read_json(path).get(args.command, []) if path.exists() else []
+    seeds = {i["order"]["seed"] for i in recorded if "discarded" not in i and "order" in i}
+    if seeds - {args.order_seed}:
+        raise ValueError(
+            f"{args.output} was measured in the order of seed {sorted(seeds)}, not "
+            f"{args.order_seed}: resume with the same --order-seed"
+        )
+
+
+def record_order(args: argparse.Namespace) -> None:
+    """Add the seed of the order (`measurement_order`) to this invocation."""
+    record_in_invocation(args.output, args.command, "order", {"seed": args.order_seed})
 
 
 def add_dry_run_argument(parser: argparse.ArgumentParser) -> None:

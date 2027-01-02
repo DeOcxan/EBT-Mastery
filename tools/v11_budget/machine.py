@@ -4,9 +4,9 @@ process, and the record of the machine in memory.json. v1.1 is timed on CUDA onl
 2026-12-31); the CPU serves the tests and the computations.
 
 - CUDA: the GPU's temperature, SM clock and clocks event reasons from NVML, thermal slowdown
-  among them (`equipoise.runtime.nvml.thermal`, recorded as `gpu_thermal`);
-  CUBLAS_WORKSPACE_CONFIG=:4096:8 in the child's environment, set before Python starts
-  (`equipoise.runtime.device`); and the GPU's memory in memory.json, by the one definition of the
+  among them (`equipoise.runtime.nvml.thermal`, recorded as `gpu_thermal`); the CUDA variables in
+  the child's environment, set before Python starts (`equipoise.runtime.device.
+  cuda_environment`); and the GPU's memory in memory.json, by the one definition of the
   free memory (`equipoise.runtime.memory.free_memory`, NVML's). NVML creates no CUDA context, so
   the parent leaves all of the GPU's memory to its children.
 - The CPU: the same records, each device reading null with its reason.
@@ -23,8 +23,7 @@ import torch
 
 from equipoise.runtime import nvml
 from equipoise.runtime.device import (
-    CUBLAS_WORKSPACE,
-    CUBLAS_WORKSPACE_VARIABLE,
+    cuda_environment,
     device_settings,
     gpu_identity,
 )
@@ -67,17 +66,61 @@ def thermal_label(reading: Record) -> str:
     return f"{reading['temperature_celsius']} °C{slowdown}"
 
 
+CLOCK_DROP = 0.05
+"""The fall of the SM clock between a timing's start and end, as a fraction of the start, beyond
+which the comparisons flag the timing (`clock_drop`; this project's convention, 2027-01-01: half
+of C6's 10% floor). On a GeForce GPU the clock, not NVML's slowdown flag, shows heat: GPU Boost
+"boosts application performance by increasing GPU core and memory clock rates when sufficient
+power and thermal headroom are available" (NVIDIA, "NVIDIA Technologies and GPU Architectures",
+GPU Boost), and "If the GPU cannot safely run at the selected clocks, for example due to thermal
+or power reasons, it will dynamically lower the clocks" (NVIDIA Developer Blog, "Increase
+Performance with GPU Boost and K80 Autoboost", 2014), without raising `thermal_slowdown`
+(method.md section 26.12)."""
+
+
+def clock_drop(readings: Record | None) -> float | None:
+    """The fall of the SM clock from a timing's start to its end, (start − end) / start, from its
+    thermal readings (`THERMAL_KEY`: "start" and "end"); None where either clock was not read."""
+    if not readings:
+        return None
+    start, end = (readings[edge]["sm_clock_mhz"] for edge in ("start", "end"))
+    return None if not start or end is None else (start - end) / start
+
+
+def clock_label(readings: Record | None) -> str | None:
+    """The SM clock at a timing's start and end, "start→end MHz", marked "↓" when it fell by more
+    than `CLOCK_DROP`; None where either clock was not read."""
+    drop = clock_drop(readings)
+    if drop is None:
+        return None
+    start, end = (readings[edge]["sm_clock_mhz"] for edge in ("start", "end"))
+    return f"{start}→{end} MHz" + (" ↓" if drop > CLOCK_DROP else "")
+
+
+def gpu_uuid(conditions: Record) -> str | None:
+    """The UUID of the GPU a timing ran on (`device_settings`'s `gpu_uuid`), None off CUDA."""
+    settings = conditions.get("device_settings")
+    return settings.get("gpu_uuid") if isinstance(settings, dict) else None
+
+
+def different_gpus(runs: dict[str, set[str]]) -> str | None:
+    """The CRITICAL line of a comparison whose timings ran on more than one GPU (`gpu_uuid`), each
+    run named with the UUIDs it holds; None when every timing read ran on one GPU. It is reported
+    and the comparison goes on, never refused (owner, 2027-01-01: the benchmark runs on one pod
+    without a stop, so the case has not happened; its handling is added only if it does)."""
+    if len(set().union(*runs.values())) <= 1:
+        return None
+    named = "; ".join(f"{run} {', '.join(sorted(uuids)) or 'none read'}"
+                      for run, uuids in runs.items())  # fmt: skip
+    return f"CRITICAL: timings on different GPUs: {named}"
+
+
 def child_environment(device: Any) -> dict:
     """The environment of a measured child (`tools.measurement.child_environment`): on CUDA with
-    CUBLAS_WORKSPACE_CONFIG set, which must be this project's where this process has it."""
+    the variables of `equipoise.runtime.device.cuda_environment` set."""
     if device_type(device) != "cuda":
         return base_environment()
-    found = os.environ.get(CUBLAS_WORKSPACE_VARIABLE, CUBLAS_WORKSPACE)
-    if found != CUBLAS_WORKSPACE:
-        raise ValueError(
-            f"{CUBLAS_WORKSPACE_VARIABLE}={found!r}; this project runs with {CUBLAS_WORKSPACE!r}"
-        )
-    return {**base_environment(), CUBLAS_WORKSPACE_VARIABLE: CUBLAS_WORKSPACE}
+    return {**base_environment(), **cuda_environment()}
 
 
 def memory_record(device: Any, timeout: float) -> Record:

@@ -15,8 +15,7 @@ import torch
 from equipoise.runtime import device as device_module
 from equipoise.runtime import make_generator, nvml, seed_everything, select_device
 from equipoise.runtime.device import (
-    CUBLAS_WORKSPACE,
-    CUBLAS_WORKSPACE_VARIABLE,
+    CUDA_ENVIRONMENT,
     configure_cuda,
     configured,
     cuda_settings,
@@ -92,21 +91,17 @@ def restored():
 
 def test_configuring_cuda_applies_every_setting_before_any_work(monkeypatch, restored):
     """Every setting first set to another value (`unconfigure`), then configured: each reads back
-    as configured through PyTorch 2.15's `fp32_precision` API alone, CUBLAS_WORKSPACE_CONFIG
+    as configured through PyTorch 2.15's `fp32_precision` API alone, the environment variables
     included, so that deleting any line of `configure_cuda` fails here, on the CPU. Before, the
     settings were the legacy `allow_tf32` flags and `set_float32_matmul_precision`, mixed with
     nothing of the new API, and `cudnn.conv` and `cudnn.rnn` stayed "tf32"."""
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "is_initialized", lambda: False)
     unconfigure()
-    assert not configured(cuda_settings({CUBLAS_WORKSPACE_VARIABLE: CUBLAS_WORKSPACE}))
+    assert not configured(cuda_settings(CUDA_ENVIRONMENT))
     environ = {}
     configure_cuda(environ)
-    assert (
-        environ
-        == {CUBLAS_WORKSPACE_VARIABLE: CUBLAS_WORKSPACE}
-        == {"CUBLAS_WORKSPACE_CONFIG": ":4096:8"}
-    )
+    assert environ == {"CUBLAS_WORKSPACE_CONFIG": ":4096:8", "TRITON_DEFAULT_FP_FUSION": "1"}
     found = cuda_settings(environ)
     assert found == EXPECTED_SETTINGS == device_module.CONFIGURED
     assert configured(found)
@@ -134,13 +129,14 @@ def test_no_module_sets_or_reads_the_legacy_tf32_api():
     assert found == []
 
 
-@pytest.mark.parametrize("variable", device_module.TF32_OVERRIDES)
+@pytest.mark.parametrize("variable", device_module.OVERRIDES)
 @pytest.mark.parametrize("value", ["0", "1", ""])
-def test_a_tf32_override_in_the_environment_is_refused_whatever_its_value(
+def test_an_override_in_the_environment_is_refused_whatever_its_value(
     monkeypatch, restored, variable, value
 ):
     """TORCH_ALLOW_TF32_CUBLAS_OVERRIDE and NVIDIA_TF32_OVERRIDE override the settings from the
-    environment (PyTorch 2.15, CUDA Environment Variables); set to any value, even empty,
+    environment (PyTorch 2.15, CUDA Environment Variables), and TRITON_FORCE_DISABLE_FP_FUSION
+    Triton's fusion (Triton 3.9.0 release notes); set to any value, even empty,
     `configure_cuda` refuses before applying anything. Before, neither was looked at."""
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "is_initialized", lambda: False)
@@ -150,15 +146,22 @@ def test_a_tf32_override_in_the_environment_is_refused_whatever_its_value(
     assert environ == {variable: value}
 
 
-def test_a_cublas_workspace_set_otherwise_or_too_late_is_refused(monkeypatch, restored):
+@pytest.mark.parametrize(("variable", "other"), [
+    ("CUBLAS_WORKSPACE_CONFIG", ":16:8"), ("TRITON_DEFAULT_FP_FUSION", "0"),
+])  # fmt: skip
+def test_a_cuda_variable_set_otherwise_or_too_late_is_refused(
+    monkeypatch, restored, variable, other
+):
+    """Before, TRITON_DEFAULT_FP_FUSION was neither set, nor recorded, nor looked at: Triton ran
+    on its default, which Triton 3.10 changes."""
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "is_initialized", lambda: False)
-    with pytest.raises(ValueError, match=":16:8"):
-        configure_cuda({CUBLAS_WORKSPACE_VARIABLE: ":16:8"})
+    with pytest.raises(ValueError, match=f"{variable}='{other}'"):
+        configure_cuda({variable: other})
     monkeypatch.setattr(torch.cuda, "is_initialized", lambda: True)
-    with pytest.raises(RuntimeError, match="initialized before CUBLAS_WORKSPACE_CONFIG"):
-        configure_cuda({})
-    configure_cuda({CUBLAS_WORKSPACE_VARIABLE: CUBLAS_WORKSPACE})  # set before: accepted
+    with pytest.raises(RuntimeError, match=f"initialized before {variable}"):
+        configure_cuda({name: v for name, v in CUDA_ENVIRONMENT.items() if name != variable})
+    configure_cuda(dict(CUDA_ENVIRONMENT))  # set before: accepted
 
 
 def fake_gpu(monkeypatch, uuid="GPU-58c4", sm_count=128, capability=(8, 9),
@@ -437,6 +440,8 @@ def test_nvml_names_the_gpu_cuda_names_or_refuses():
         assert nvml.handle(found, 0, {"CUDA_VISIBLE_DEVICES": "GPU-1a2b"}) == ("uuid", "GPU-1a2b")
 
 
+@pytest.mark.cuda
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA backend not available")
 def test_the_real_nvidia_ml_py_is_absent_or_names_its_functions():
     """Where nvidia-ml-py is installed (the pod), every function `nvml` calls exists in it."""
     try:
@@ -469,8 +474,9 @@ def test_seeding_makes_draws_repeat():
     assert torch.equal(a, b)
 
 
-def test_no_test_leaves_the_workspace_variable_set_in_this_process():
-    assert os.environ.get(CUBLAS_WORKSPACE_VARIABLE) in (None, CUBLAS_WORKSPACE)
+def test_no_test_leaves_a_cuda_variable_set_otherwise_in_this_process():
+    for name, value in CUDA_ENVIRONMENT.items():
+        assert os.environ.get(name) in (None, value)
 
 
 def test_cuda_work_refuses_to_start_unless_every_setting_reads_back_as_configured(
@@ -481,7 +487,8 @@ def test_cuda_work_refuses_to_start_unless_every_setting_reads_back_as_configure
     configuration, naming each."""
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "is_initialized", lambda: False)
-    monkeypatch.setenv(CUBLAS_WORKSPACE_VARIABLE, CUBLAS_WORKSPACE)
+    for name, value in CUDA_ENVIRONMENT.items():
+        monkeypatch.setenv(name, value)
     fake_gpu(monkeypatch)
     assert select_device("cuda") == torch.device("cuda")
     device_module.require_configured(torch.device("cuda"))

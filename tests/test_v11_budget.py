@@ -3,6 +3,7 @@ records setting by setting, records an out of memory as a result, stops at --max
 resumes, and regenerates its tables byte for byte."""
 
 import argparse
+import itertools
 import json
 import math
 import os
@@ -18,7 +19,7 @@ import torch
 
 from tools import measurement
 from tools.tool_fingerprint import tool_fingerprint
-from tools.v11_budget import flops, latency, prefixes, project, schema, step
+from tools.v11_budget import common, flops, latency, prefixes, project, schema, step
 from tools.v11_budget import measure as measure_module
 from tools.v11_budget.__main__ import main
 from tools.v11_budget.__main__ import parse as v11_main_parse
@@ -63,10 +64,21 @@ def fake_child(tmp_path, monkeypatch):
     return calls
 
 
+TINY_M1 = [*TINY, "--context", "8", "--comparison-sizes", "--micro-batches", "2", "--steps", "2",
+           "--device", "cpu"]  # fmt: skip
+
+
 def measure(out: Path, *extra: str) -> int:
-    return main(["measure", str(out), *TINY, "--context", "8", "--comparison-sizes",
-                 "--micro-batches", "2", "--steps", "2", "--device", "cpu", *NO_WAIT, *SOAK,
-                 *extra])  # fmt: skip
+    return main(["measure", str(out), *TINY_M1, *NO_WAIT, *SOAK, *extra])
+
+
+def tiny_order() -> list[str]:
+    """The models of the tiny grid of `measure`, in the order of the default seed
+    (`common.measurement_order`)."""
+    args = v11_main_parse(["measure", "out", *TINY_M1])
+    settings = measure_module.grid(args)
+    ordered = common.measurement_order(settings, measure_module.size_of, args.order_seed)
+    return [fields["model"] for _, fields in ordered]
 
 
 def test_m1_records_an_out_of_memory_as_a_result_and_skips_finished_settings(tmp_path, fake_child):
@@ -75,9 +87,9 @@ def test_m1_records_an_out_of_memory_as_a_result_and_skips_finished_settings(tmp
     assert [r["key"] for r in read_lines(out / "hardware.jsonl")] == ["8x1 S8 B2 autoregressive"]
     (oom,) = read_lines(out / "oom.jsonl")
     assert (oom["key"], oom["reason"]) == ("8x1 S8 B2 ebt k2", "out of memory")
-    assert fake_child.read_text().split() == ["autoregressive", "ebt"]
+    assert fake_child.read_text().split() == tiny_order()
     assert measure(out) == 0  # every setting is recorded: no process runs
-    assert fake_child.read_text().split() == ["autoregressive", "ebt"]
+    assert fake_child.read_text().split() == tiny_order()
     assert set(json.loads((out / "memory.json").read_text())) == schema.DOCUMENTS["memory.json"]
     (first, _) = json.loads((out / "command.json").read_text())["measure"]
     assert first["code_fingerprint"] == tool_fingerprint("tools.v11_budget.measure")
@@ -100,17 +112,20 @@ def test_m1_stops_at_max_hours_between_settings_and_the_same_command_resumes(
     monkeypatch.setattr(measure_module, "Deadline", Deadline)
     out = tmp_path / "stage1"
     assert measure(out, "--max-hours", "1") == 3  # time for the first setting only
-    assert fake_child.read_text().split() == ["autoregressive"]
+    assert fake_child.read_text().split() == tiny_order()[:1]
     assert measure(out, "--max-hours", "1") == 0  # the second setting, then complete
-    assert fake_child.read_text().split() == ["autoregressive", "ebt"]
+    assert fake_child.read_text().split() == tiny_order()
 
 
 def test_m1_measures_a_real_setting_with_its_schema(tmp_path):
     out = tmp_path / "stage1"
     assert measure(out, "--repeats", "2") == 0
-    records = read_lines(out / "hardware.jsonl")
+    records = sorted(read_lines(out / "hardware.jsonl"), key=lambda r: r["key"])
     assert [r["key"] for r in records] == ["8x1 S8 B2 autoregressive", "8x1 S8 B2 ebt k2"]
     autoregressive, ebt = records
+    assert {r["family"]: r["order"]["position"] for r in records} == {
+        model: position for position, model in enumerate(tiny_order())}  # fmt: skip
+    assert {r["order"]["seed"] for r in records} == {common.ORDER_SEED}
     assert (autoregressive["rows"], ebt["rows"]) == (2, 3)  # 1.5 rows per fresh row, replay full
     assert all(len(r["forward_backward"]["seconds"]) == 2 for r in records)
     assert schema.problems(out) == []
@@ -1152,7 +1167,7 @@ def test_m1_waits_before_its_first_setting_only_and_records_the_wait(
     out = tmp_path / "stage1"
     assert measure(out, "--settle-minutes", "30", "--settle-load", "2") == 0
     assert order == [("load", False)] * 3  # every reading before the first setting's process
-    assert fake_child.read_text().split() == ["autoregressive", "ebt"]
+    assert fake_child.read_text().split() == tiny_order()
     (invocation,) = json.loads((out / "command.json").read_text())["measure"]
     assert invocation["settle"] == {"load_threshold": 2.0, "limit_minutes": 30.0,
                                     "waited_seconds": 60, "load_at_start": 1.5,
@@ -1399,8 +1414,8 @@ def test_compare_m1_gives_each_settings_ratio_and_loads_and_whether_all_lie_with
         "s3": ["measured", "missing"], "big": ["out of memory", "measured"]}  # fmt: skip
     assert main(["compare-m1", str(first), str(second)]) == 0
     printed = capsys.readouterr().out
-    assert "| s1 | 1.0000 | 1.0990 | 1.099 | 1.50 | 0.50 | — | — | — | — | yes |" in printed
-    empty = "| — | — | — | — | — | — | yes |"
+    assert "| s1 | 1.0000 | 1.0990 | 1.099 | 1.50 | 0.50 | — | — | — | — | — | — | yes |" in printed
+    empty = "| — | — | — | — | — | — | — | — | yes |"
     assert "| big | — | — | out of memory / out of memory " + empty in printed
     assert printed.endswith("every setting within 10%: yes\n")
     assert not (first / "command.json").exists() and not (second / "command.json").exists()
@@ -1531,3 +1546,205 @@ def test_a_pricing_run_times_each_setting_once_alone_and_m1b_says_what_is_not_pr
     assert main(unpriced) == 0
     text = (out / "projection.md").read_text()
     assert "Not priced, so not in any total above: 8x1 (M6 or M7 did not measure" in text
+
+
+# The order and the attribution of the timings (owner, 2027-01-01)
+
+
+def test_the_measured_order_is_drawn_from_its_seed_within_each_size_and_reproducible():
+    """`common.measurement_order`: the sizes in their given order, each size's settings in an
+    order drawn from the seed, the same for the same seed and another for another seed."""
+    settings = [(size, index) for size in ("a", "b") for index in range(20)]
+    first = common.measurement_order(settings, lambda setting: setting[0], 0)
+    assert first == common.measurement_order(settings, lambda setting: setting[0], 0)
+    assert [position for position, _ in first] == list(range(40))
+    assert [setting[0] for _, setting in first] == ["a"] * 20 + ["b"] * 20
+    assert sorted(setting for _, setting in first) == settings
+    assert [setting for _, setting in first] != settings
+    other = common.measurement_order(settings, lambda setting: setting[0], 1)
+    assert [s for _, s in other] != [s for _, s in first]
+
+
+def test_m1s_default_order_interleaves_the_families_within_each_size():
+    """In the default grid, within each size and context, the autoregressive settings are not all
+    measured before the EBT's, nor after: the families share the drift of the hours. Before,
+    each size ran the autoregressive model first, then the EBT at k = 2, 3 and 4."""
+    args = v11_main_parse(["measure", "out"])
+    ordered = common.measurement_order(measure_module.grid(args), measure_module.size_of,
+                                       args.order_seed)  # fmt: skip
+    groups = {}
+    for _, fields in ordered:
+        groups.setdefault(measure_module.size_of(fields), []).append(fields["model"])
+    assert len(groups) == 5
+    for models in groups.values():
+        families = "".join("a" if m == "autoregressive" else "e" for m in models)
+        assert families not in ("a" * 4 + "e" * 12, "e" * 12 + "a" * 4), families
+
+
+def test_m6_measures_in_its_seeded_order_records_it_and_a_resumed_run_continues_it(
+    tmp_path, monkeypatch
+):
+    """M6 and M7 in the order of the seed, each setting's timings not in a row, the seed in the
+    invocation and each record's position; stopped after three settings, the same command
+    continues the same order. The measuring process (`latency.measure`) runs here, in this
+    process, so that its deadline can be replaced. A resume with another seed is refused."""
+    out = tmp_path / "stage1"
+    argv = ["latency", str(out), *TINY, "--device", "cpu", "--batches", "1", "--timings", "3",
+            "--repeats", "1", "--characters", "2", "--knobs", "1", "--lengths", "2",
+            "--generation-repeats", "1", "--steady-window", "2", "--steady-limit", "2",
+            *NO_WAIT]  # fmt: skip
+    platform = {"torch": torch.__version__, "device_type": "cpu", "gpu": None}
+    for settings, complete in ((3, False), (100, True)):
+        monkeypatch.setattr(latency, "Deadline", lambda hours, n=settings: CountedDeadline(n))
+        args = v11_main_parse(argv)
+        latency.check(args)
+        common.begin(out, "latency", latency.__name__, argv, platform)
+        assert latency.measure(args) is complete
+    written = [json.loads(line) for name in (latency.LATENCY, latency.GENERATION)
+               for line in (out / name).read_text().splitlines()]  # fmt: skip
+    assert sorted(r["order"]["position"] for r in written) == list(range(8))
+    assert {r["order"]["seed"] for r in written} == {common.ORDER_SEED}
+    by_position = {r["order"]["position"]: r for r in written}
+    timings = [(r["family"], r["knob"], r["batch"]) for _, r in sorted(by_position.items())
+               if "timing" in r]  # fmt: skip
+    assert any(a != b for a, b in itertools.pairwise(timings))
+    assert not all(timings[i] == timings[i + 1] == timings[i + 2] for i in range(len(timings) - 2))
+    invocations = json.loads((out / "command.json").read_text())["latency"]
+    assert [i["order"] for i in invocations] == [{"seed": common.ORDER_SEED}] * 2
+    assert schema.problems(out) == []
+    with pytest.raises(ValueError, match="resume with the same --order-seed"):
+        main([*argv, "--order-seed", "7"])
+
+
+class CountedDeadline:
+    """Time for `settings` settings, then none."""
+
+    def __init__(self, settings):
+        self.left = settings
+
+    def remaining(self):
+        self.left -= 1
+        return 3600.0 if self.left >= 0 else 0.0
+
+
+def test_m1_runs_its_heat_soak_before_the_first_setting_of_its_order(tmp_path, fake_child):
+    out = tmp_path / "stage1"
+    assert measure(out) == 0
+    lines = (out / "timing.log").read_text().splitlines()
+    first_setting = next(i for i, line in enumerate(lines) if line.split(" ")[2] == "start")
+    assert all("heat soak" in line for line in lines[:first_setting])
+    assert any("heat soak done" in line for line in lines[:first_setting])
+    (invocation,) = json.loads((out / "command.json").read_text())["measure"]
+    assert invocation["order"] == {"seed": common.ORDER_SEED}
+    with pytest.raises(ValueError, match="resume with the same --order-seed"):
+        measure(out, "--order-seed", "1")
+
+
+def test_every_m6_timing_calls_its_workload_between_the_peak_reset_and_its_timed_calls(
+    monkeypatch,
+):
+    """A timing of M6 on a fake CUDA device: its steady state, then the peak reset
+    (`torch.cuda.empty_cache`, `reset_peak_memory_stats`), then one untimed call (`WARMUP`) and the
+    timed calls, so that the first timed call does not fill the emptied cache. Before, the timed
+    calls followed the reset at once (`warmup=0`), and the first of them allocated afresh."""
+    from equipoise.metrics import latency as latency_metrics
+    from equipoise.metrics.latency import Measure
+    from test_memorization_latency import fake_cuda_memory
+
+    calls = []
+    fake_cuda_memory(monkeypatch, calls)
+    cpu = latency_metrics.conditions(torch.device("cpu"), 1, 3, "torch.float32", 1.0)
+    monkeypatch.setattr(latency_metrics, "conditions", lambda *args: cpu)
+    monkeypatch.setattr(latency_metrics, "gpu_thermal", lambda device: None)
+    monkeypatch.setattr(latency.machine, "thermal", lambda device: None)
+
+    class Sampler:
+        def generate(self, *args):
+            calls.append("call")
+
+    args = argparse.Namespace(steady_window=2, steady_threshold=10.0, steady_limit=2)
+    result, steady = latency.timed(Sampler(), Measure.THROUGHPUT, torch.zeros(1, dtype=torch.long),
+                                   1, 2, 1, 0, 3, torch.device("cuda"), args)  # fmt: skip
+    assert steady["iterations"] == 2 and calls[:2] == ["call", "call"]
+    reset = calls.index("empty_cache")
+    assert calls[reset : reset + 2] == ["empty_cache", "reset_peak_memory_stats"]
+    assert "empty_cache" not in calls[reset + 1 :]
+    after_reset = calls[reset + 2 :].count("call")
+    assert after_reset > result["repeats"]
+    assert after_reset == result["repeats"] + result["warmup"]
+
+
+def test_the_ebt_steps_optimizer_time_holds_the_replay_buffers_store(monkeypatch):
+    """`Training.step`: the objective's work once per optimizer step (`complete`, the EBT's store
+    of its rows in the replay buffer) is timed in the optimizer part, here a `complete` that takes
+    0.2 s. Before, the clock stopped before it, so the optimizer part held none of it."""
+    args = step.parse(["--dim", "8", "--depth", "1", "--seq", "8", "--batch", "2", "--model",
+                       "ebt", "--steps", "2", "--device", "cpu", "--head-width", "4"])  # fmt: skip
+    training = step.Training(args)
+    original = training.objective.complete
+
+    def slow(prepared, done):
+        time.sleep(0.2)
+        original(prepared, done)
+
+    monkeypatch.setattr(training.objective, "complete", slow)
+    timed = training.step()
+    assert timed.optimizer >= 0.2 > timed.forward_backward
+
+
+def gpu_record(key, median, uuid, start_mhz, end_mhz):
+    """An M1 record on CUDA: its GPU's UUID and the SM clock at its start and end."""
+    reading = {"temperature_celsius": 60, "sm_clock_mhz": None, "thermal_slowdown": False}
+    thermal = {"start": {**reading, "sm_clock_mhz": start_mhz},
+               "end": {**reading, "sm_clock_mhz": end_mhz}}  # fmt: skip
+    return {"key": key, "forward_backward": {"median": median},
+            "conditions": {"load_average": [1.0, 0.0, 0.0], "gpu_thermal": thermal,
+                           "device_settings": {"type": "cuda", "gpu_uuid": uuid}}}  # fmt: skip
+
+
+def test_compare_m1_names_two_gpus_in_one_critical_line_and_flags_a_falling_clock(tmp_path, capsys):
+    """Two runs on GPUs of two UUIDs: one CRITICAL line names both, and the comparison completes
+    (owner, 2027-01-01: reported, never refused). Each setting shows its SM clock at start and end,
+    "↓" where it fell by more than 5% (`machine.CLOCK_DROP`). Before, neither was shown."""
+    for name, uuid, end in (("a", "GPU-aaaa", 2300), ("b", "GPU-bbbb", 2500)):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "hardware.jsonl").write_text(
+            json.dumps(gpu_record("s1", 1.0, uuid, 2520, end)) + "\n")  # fmt: skip
+    assert main(["compare-m1", str(tmp_path / "a"), str(tmp_path / "b")]) == 0
+    printed = capsys.readouterr().out
+    critical = [line for line in printed.splitlines() if line.startswith("CRITICAL")]
+    assert critical == ["CRITICAL: timings on different GPUs: A GPU-aaaa; B GPU-bbbb"]
+    assert "| 2520→2300 MHz ↓ | 2520→2500 MHz |" in printed
+    assert printed.endswith("every setting within 10%: yes\n")
+    (tmp_path / "b" / "hardware.jsonl").write_text(
+        json.dumps(gpu_record("s1", 1.0, "GPU-aaaa", 2520, 2500)) + "\n")  # fmt: skip
+    main(["compare-m1", str(tmp_path / "a"), str(tmp_path / "b")])
+    assert "CRITICAL" not in capsys.readouterr().out
+
+
+def m6_record(batch, timing, uuid, end_mhz):
+    reading = {"temperature_celsius": 60, "sm_clock_mhz": 2520}
+    measured = {
+        "median_seconds": 1.0,
+        "p90_seconds": 1.0,
+        "conditions": {
+            "device_settings": {"type": "cuda", "gpu_uuid": uuid},
+            "gpu_thermal": {"start": reading, "end": {**reading, "sm_clock_mhz": end_mhz}},
+        },
+    }
+    return {"dim": 8, "depth": 1, "family": "autoregressive", "knob": 1, "batch": batch,
+            "timing": timing, "time_to_first_character": measured,
+            "throughput": measured}  # fmt: skip
+
+
+def test_m6s_report_names_two_gpus_in_one_critical_line_and_shows_the_largest_clock_fall():
+    records = [m6_record(1, 0, "GPU-aaaa", 2500), m6_record(1, 1, "GPU-bbbb", 2200),
+               m6_record(8, 0, "GPU-aaaa", 2500)]  # fmt: skip
+    rows = latency.repeatability(records)
+    assert [r["sm clock (largest fall)"] for r in rows] == ["2520→2200 MHz ↓", "2520→2500 MHz"]
+    line = latency.different_gpus(records)
+    assert line == "CRITICAL: timings on different GPUs: M6 GPU-aaaa, GPU-bbbb"
+    result = {"repeatability": rows, "pricing": False, "different_gpus": line}
+    lines = project.repeatability_lines(result)
+    assert lines.count(line) == 1 and any("2520→2200 MHz ↓" in text for text in lines)
+    assert latency.different_gpus(records[:1]) is None

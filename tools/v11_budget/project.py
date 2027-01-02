@@ -20,7 +20,7 @@ from equipoise.results import read_json, write_json
 from equipoise.runtime.files import write_atomically
 from tools.report_common import number
 from tools.v11_budget.common import read_lines, sizes
-from tools.v11_budget.latency import is_pricing, repeatability
+from tools.v11_budget.latency import different_gpus, is_pricing, repeatability
 from tools.v11_budget.measure import SIZES, STEPS
 
 MODEL = """\
@@ -208,6 +208,7 @@ def project(args: argparse.Namespace) -> dict:
                          if s["evaluation_hours"] is None})  # fmt: skip
     return {"context": args.context, "choices": choices, "infeasible": infeasible,
             "repeatability": [] if pricing else repeatability(latency), "pricing": pricing,
+            "different_gpus": different_gpus(latency),
             "evaluation_not_priced": not_priced}  # fmt: skip
 
 
@@ -428,9 +429,19 @@ def markdown(result: dict, args: argparse.Namespace) -> str:
                 f"{number(s['evaluation_hours'], 'fraction')} | "
                 f"{'not measured' if s['evaluation_units'] is None else s['evaluation_units']} |"
             )  # fmt: skip
-    lines += ["", *evaluation_lines(result)]
-    lines += ["## Latency repeatability (M6): the spread of the ten medians and 90th "
-              "percentiles against C6's 10% floor", ""]  # fmt: skip
+    lines += ["", *evaluation_lines(result), *repeatability_lines(result)]
+    lines += ["", "Arguments: " + json.dumps(arguments(args), sort_keys=True), ""]
+    return "\n".join(lines)
+
+
+def repeatability_lines(result: dict) -> list[str]:
+    """The M6 section of both reports: a CRITICAL line first when M6's timings ran on more than
+    one GPU (`latency.different_gpus`), then per setting the spreads against C6's floor and the
+    SM clock of the timing whose clock fell most (`latency.repeatability`)."""
+    lines = ["## Latency repeatability (M6): the spread of the ten medians and 90th "
+             "percentiles against C6's 10% floor", ""]  # fmt: skip
+    if result["different_gpus"]:
+        lines += [result["different_gpus"], ""]
     rows = result["repeatability"]
     if result["pricing"]:
         lines.append("(a pricing run: one timing per setting; repeatability not measured)")
@@ -443,8 +454,7 @@ def markdown(result: dict, args: argparse.Namespace) -> str:
             ) + " |")  # fmt: skip
     else:
         lines.append("(no M6 records)")
-    lines += ["", "Arguments: " + json.dumps(arguments(args), sort_keys=True), ""]
-    return "\n".join(lines)
+    return lines
 
 
 def pod_markdown(result: dict, args: argparse.Namespace) -> str:
@@ -511,8 +521,8 @@ def pod_markdown(result: dict, args: argparse.Namespace) -> str:
                 f"{hours(low)}–{hours(high)} | {money(low_cost)}–{money(high_cost)} | "
                 f"{'yes' if s['evaluation_priced'] else 'no: not measured'} |"
             )  # fmt: skip
-    lines += ["", *evaluation_lines(result)]
-    lines += ["Arguments: " + json.dumps(arguments(args), sort_keys=True), ""]
+    lines += ["", *evaluation_lines(result), *repeatability_lines(result)]
+    lines += ["", "Arguments: " + json.dumps(arguments(args), sort_keys=True), ""]
     return "\n".join(lines)
 
 
@@ -529,6 +539,8 @@ def run(args: argparse.Namespace) -> bool:
     write_json(args.output / "projection.json", {"arguments": arguments(args), **result})
     text = markdown(result, args) if rate_of(args) is None else pod_markdown(result, args)
     write_atomically(args.output / "projection.md", lambda file: file.write(text.encode()))
+    if result["different_gpus"]:
+        print(result["different_gpus"])
     return True
 
 

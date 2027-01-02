@@ -153,7 +153,7 @@ def unconfigure():
 EXPECTED_SETTINGS = {
     "deterministic_algorithms": True, "deterministic_warn_only": False,
     "cudnn_benchmark": False, "cudnn_deterministic": True,
-    "cublas_workspace_config": ":4096:8",
+    "cublas_workspace_config": ":4096:8", "triton_default_fp_fusion": "1",
     "fp32_precision": "ieee", "cuda_matmul_fp32_precision": "ieee",
     "cudnn_fp32_precision": "ieee", "cudnn_conv_fp32_precision": "ieee",
     "cudnn_rnn_fp32_precision": "ieee",

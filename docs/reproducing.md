@@ -740,7 +740,11 @@ held on the Mac.** Every timing unit on the Mac:
   to 1.1) at every setting, or both ran out of memory there; otherwise the unit's M1 is not used
   and the cause is investigated. `python -m tools.v11_budget compare-m1 A B` prints, per setting,
   the ratio B / A of the two runs' medians and the load average of each, and whether every ratio
-  lies within 10%, with each run's thermal levels and steady-state flags; it writes nothing.
+  lies within 10%, with each run's thermal levels, SM clock at start and end ("↓" where it fell
+  by more than 5%) and steady-state flags, and first a CRITICAL line when the two runs ran on GPUs
+  of different UUIDs (it goes on; method.md section 26.10); it writes nothing. M1, M6 and M7 run
+  the settings of each size in an order drawn from `--order-seed` (default 0), recorded; resume
+  with the same seed.
 
 **The state on 3 December 2026, and the archive of the Mac's timings (owner, 2026-12-03).**
 The unit of 3 December measured M1 twice, into `D` (`results/v1.1-stage1/2026-11-30/`) and into
@@ -1052,8 +1056,10 @@ load average, which in a container is that of the shared host, is recorded, not 
 
 1. The CUDA suite (`pytest -m cuda`: `tests/test_cuda.py` and the tests marked `cuda` in
    `tests/test_w1.py`, `tests/test_kv_cache.py`, `tests/test_engine.py`,
-   `tests/test_memorization_latency.py`, `tests/test_text8_lm.py` and `tests/test_metric_suite.py`;
-   a few minutes). It checks that every device setting of method.md section
+   `tests/test_memorization_latency.py`, `tests/test_text8_lm.py`, `tests/test_metric_suite.py`
+   and `tests/test_runtime.py`, whose
+   `test_the_real_nvidia_ml_py_is_absent_or_names_its_functions` checks the installed
+   nvidia-ml-py; a few minutes). It checks that every device setting of method.md section
    26.12 is applied and recorded, that deterministic mode raises on a nondeterministic operation,
    that no product runs in TF32, that NVML and the GPU's energy counter can be read, and that a
    short training run repeats bitwise. A test that fails here stops the benchmark: an operation
@@ -1280,10 +1286,10 @@ keep their MPS variant where they run the model's or the loop's code on the devi
 - `tests/test_metric_suite.py`;
 - `tests/test_w1.py`.
 
-On a machine without MPS a plain `pytest` skips them. The `cuda` tests (42 on 1 January 2027:
+On a machine without MPS a plain `pytest` skips them. The `cuda` tests (43 on 1 January 2027:
 `tests/test_cuda.py`, and the tests marked `cuda` in `tests/test_w1.py`, `tests/test_kv_cache.py`,
-`tests/test_engine.py`, `tests/test_memorization_latency.py`, `tests/test_text8_lm.py` and
-`tests/test_metric_suite.py`) are skipped where CUDA is unavailable, so on the Mac
+`tests/test_engine.py`, `tests/test_memorization_latency.py`, `tests/test_text8_lm.py`,
+`tests/test_metric_suite.py` and `tests/test_runtime.py`) are skipped where CUDA is unavailable, so on the Mac
 `pytest -m "not mps"` collects and skips them; they run on the pod
 ([Running v1.1 on an NVIDIA GPU (RunPod)](#running-v11-on-an-nvidia-gpu-runpod)), where the
 conftest fixture `configured_cuda` configures the device by `select_device` before each of them.

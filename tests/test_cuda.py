@@ -43,7 +43,7 @@ pytestmark = [
 
 
 def test_the_device_settings_are_applied_and_recorded():
-    """Every setting first set to what `configure_cuda` must change (`test_runtime.unconfigure`:
+    """Every setting first set to what `configure_cuda` must change (`support.unconfigure`:
     nondeterministic algorithms, benchmark on, cuDNN not deterministic, TF32 allowed in each of
     the five `fp32_precision` settings), then configured: each reads back as configured, and the
     stamp says so, with the GPU's UUID, SM count, compute capability and torch's architecture
@@ -115,13 +115,13 @@ def test_nvml_and_the_energy_counter_are_read_for_real():
 
 
 def test_the_energy_counter_is_checked_against_polled_power_for_real():
-    """`tools.energy.CounterCheck` on this GPU under 8 s of load: the counter's update period
-    is found from the fast polls, and its difference is compared with the integrated power (the
-    energy check's `counter_consistent` is a measurement, judged there, not here)."""
+    """`tools.energy.CounterCheck` on this GPU under 8 s of load: the counter's difference between
+    the two ends is compared with the integrated power (the energy check's `counter_consistent`
+    is a measurement, judged there, not here)."""
     import threading
     from functools import partial
 
-    check = energy.CounterCheck(partial(energy.nvml_reader, 0))
+    check = energy.CounterCheck(energy.GpuEnergy(0), partial(energy.power_reader, 0))
     poller = threading.Thread(target=check.run)
     poller.start()
     x = torch.randn(4096, 4096, device="cuda")
@@ -133,7 +133,6 @@ def test_the_energy_counter_is_checked_against_polled_power_for_real():
     poller.join()
     found = check.result()
     assert found["reason"] is None, found
-    assert found["update_period_seconds"] is not None and found["update_period_seconds"] > 0
     assert found["ratio"] is not None and found["integrated_power_mj"] > 0
 
 
@@ -158,7 +157,7 @@ def test_one_short_training_run_repeats_bitwise(model):
 
 
 def test_an_m1_setting_runs_on_cuda_in_its_own_process_and_records_its_configuration(tmp_path):
-    env = machine.child_environment("cuda", "1.0", "0.8")
+    env = machine.child_environment("cuda")
     command = [sys.executable, "-m", "tools.v11_budget.step", "--dim", "64", "--depth", "2",
                "--seq", "32", "--batch", "4", "--model", "ebt", "--steps", "2", "--device",
                "cuda", "--head-width", "16", "--repeats", "2", "--steady-limit", "12"]  # fmt: skip
@@ -195,7 +194,7 @@ def test_a_short_training_run_at_384x6_repeats_bitwise_in_two_processes(model):
     """Two processes, each configured from the start by `select_device` (`Training`), give
     bitwise the same parameters (PyTorch's reproducibility notes: deterministic algorithms, the
     same software and hardware)."""
-    env = machine.child_environment("cuda", "1.0", "0.8")
+    env = machine.child_environment("cuda")
     digests = [
         subprocess.run([sys.executable, "-c", REPEAT, model], capture_output=True, text=True,
                        env=env, check=True, stdin=subprocess.DEVNULL).stdout.strip()

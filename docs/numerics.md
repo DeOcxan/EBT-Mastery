@@ -227,7 +227,8 @@ Every test states its own tolerance; these are the rules behind them.
   deterministic mode on [S3], and CUBLAS_WORKSPACE_CONFIG=:4096:8, which "will allow for
   deterministic behavior even with multiple concurrent streams sharing a single cuBLAS handle"
   [S8]; PyTorch reads the variable at its first cuBLAS workspace allocation, and `select_device`
-  requires it before CUDA initializes, which is stricter. An operation without a deterministic
+  requires it before CUDA initializes, which is stricter. TRITON_DEFAULT_FP_FUSION=1 is set and
+  recorded in the same way (method.md section 26.12). An operation without a deterministic
   implementation raises instead of running nondeterministically. cuBLAS gives "the same bit-wise
   results at every run when executed on GPUs with the same architecture and the same number of
   SMs" [S8], so exactness is claimed only on one GPU type, with its compute capability and SM

@@ -703,13 +703,48 @@ No v1.1 result exists yet. The v1.0 results, reports and fast-tier numbers are u
     averaged over (before 31 December 2026 unread intervals were left out of the mean);
   - `energy-check --device cpu` never reads a GPU's counter: its figures are null with the reason;
     before, on a machine with a GPU, it read GPU 0's;
+  - the energy check reads NVML's energy counter only at the two ends of the load phase and polls
+    only the power between them; before, it read the counter every 0.1 s (every 5 ms for the first
+    5 s), which makes the counter lose energy on a consumer GPU, and it failed on an RTX 4090
+    (driver 595.112.13) with a ratio of the counter to the integrated power of 0.849 (dry run)
+    and 0.894 (full check). Probes of 60 s on the same GPU: 0.8922 with the counter read every
+    0.1 s, the same against three NVML power readings; 0.9997 with the counter read at the ends
+    and the power every 0.1 s; 1.0003 with the power every 1 s. arXiv:2612.41490, citing Dauner et
+    al.: "On the RTX 4090 the counter's increment falls below integrated NVML power by 95.4% at
+    0.5 ms, 75.6% at 10 ms, 13.3% at 100 ms and 1.6% at 1 s"; and "With no other reader, the
+    increment of the NVML energy counter and the integral of GetPowerUsage agree within 0.1% over
+    60 s windows". The counter's update period, which took the fast polls, is no longer measured or
+    recorded (docs/method.md section 26.11);
+  - TRITON_DEFAULT_FP_FUSION=1 is set, required and recorded with the CUDA settings, the default of
+    the pinned Triton 3.9.0, which Triton 3.10 changes; TRITON_FORCE_DISABLE_FP_FUSION is refused
+    (docs/method.md section 26.12);
+  - the check that the installed nvidia-ml-py has the functions the code calls is in the CUDA suite;
+  - M1, M6 and M7 run the settings of each size in an order drawn from a fixed seed
+    (`--order-seed`, default 0), both families interleaved and an M6 setting's timings apart,
+    against measurement bias from drift over the hours of a run (setup randomization, Mytkowicz et
+    al., ASPLOS 2009); the seed is recorded in each invocation and each record holds its position,
+    and a resumed run continues the same order. Before, each size ran the autoregressive model
+    first;
+  - M1's optimizer part holds the EBT's store of its rows in the replay buffer, which every training
+    step of the EBT does; before, the clock stopped before it. M6 and M7 make one untimed call after
+    each timing's peak reset, which empties the caching allocator's cache; before, the first timed
+    call filled it;
+  - `compare-m1` and the M6 section of M1b's report show the SM clock at the start and end of each
+    timing, marked where it fell by more than 5% (on a GeForce GPU the clock falls with heat before
+    any slowdown flag), and a CRITICAL line when the timings compared ran on GPUs of different
+    UUIDs, without refusing them; the docs state that the energy check shows the counter and the
+    power consistent with each other, not accurate;
+  - the schema checks every field inside `energy_check.json`: its counter check, checks, intervals,
+    phases and workload;
   - the schema check refuses a directory whose timings ran on two device types, read from
     `conditions.device_settings`; before, it compared the thermal keys, of which one is left;
   - the code fingerprints of ten v1.1 experiments (a docstring of `training/engine.py`), then of
     three of them again (the docstring of `Conditions.free_memory_bytes` in `metrics/latency.py`,
     which says that a timing's free memory is read in the measured child after its timed calls,
-    not comparable with `memory.json`'s), and of the Stage 1 tools change, no v1.0 experiment's; M5 and M12 were run again on the
-    Mac: every result value unchanged (M5's records and `flops.md` identical; in M12 only the code
+    not comparable with `memory.json`'s), and then of 28 of the 32 experiments, the v1.0 ones
+    included (`runtime/device.py`, the Triton setting; the CPU and MPS paths unchanged, and the
+    v1.0 reference test, rerun, gives every v1.0 value unchanged), and of the Stage 1 tools change;
+    M5 and M12 were run again on the Mac: every result value unchanged (M5's records and `flops.md` identical; in M12 only the code
     fingerprint and the judge's times and memory differ).
 - v1.1 on CUDA only, one free memory, and Linux continuous integration as the gate (owner,
   31 December 2026):

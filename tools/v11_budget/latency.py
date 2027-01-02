@@ -18,17 +18,24 @@ the uncached comparison line (`Generated.generation_flops`, `uncached_generation
 temperature 1: the cost does not depend on the temperature, and the temperature grid is item 11,
 open. The weights are untrained: neither time nor FLOPs depends on them.
 
+The settings of a size, both families, every knob, batch size and length, and each setting's
+timings, run in an order drawn from --order-seed (`common.measurement_order`; owner, 2027-01-01),
+recorded in this invocation in command.json and in each record with the setting's position.
+
 Before the timed calls of each timing, as before each batch size's timed calls of M7, the
 setting reaches its steady state (`tools.measurement.steady_state`, the one implementation M1
 shares; owner, 2026-12-02): calls of the timed kind are run until the coefficient of variation of
 the last 10 calls' times is below 0.02, for at most 30 calls, in place of the fixed warm-up calls
-of before (10 for M6, 1 for M7); the timed calls follow either way, and the record holds the calls
+of before (10 for M6, 1 for M7); then one untimed call after the timing's peak reset (`WARMUP`),
+then the timed calls, steady or not. The record holds the calls
 run, the final coefficient of variation and whether the steady state was reached
 (`steady_state`). The thermal state (`tools.v11_budget.machine.thermal`: NVML's temperature, SM
 clock and clocks event reasons) is read before each
 steady state and after the timed calls, and recorded in the conditions of each timing with the
-device's configuration (`device_settings`). Generation did not heat the machine (the evidence
-of 2026-12-02, docs/method.md section 26.10), so there is no heat soak here.
+device's configuration (`device_settings`). There is no heat soak here: generation did not heat
+the Mac of 2 December 2026 (docs/method.md section 26.10), which is not verified on the RTX 4090;
+the SM clock at each timing's start and end, which the report shows (`repeatability`), is what
+judges it there.
 
 The measurement runs in a child process (`tools.v11_budget.latency`, started through
 `tools.measured_child`) with the environment of M1's children (`tools.v11_budget.machine.
@@ -50,6 +57,7 @@ import signal
 import subprocess
 import sys
 import time
+from functools import partial
 from pathlib import Path
 
 import torch
@@ -69,9 +77,14 @@ from tools.measurement import add_steady_arguments, exit_on_signals, steady_stat
 from tools.v11_budget import machine
 from tools.v11_budget.common import (
     add_dry_run_argument,
+    add_order_argument,
     add_settle_arguments,
     append_lines,
+    check_order,
+    measurement_order,
+    order_record,
     read_lines,
+    record_order,
     run_settings,
     settle_before_first,
     sizes,
@@ -104,6 +117,44 @@ PRICING = "--pricing"
 pod (owner, 2026-12-03); never mixed with M6's repeatability timings in one directory."""
 
 
+WARMUP = 1
+"""The untimed calls of each timing between its peak reset and its timed calls. Every timing
+begins with `runtime.memory.start_peak` (`metrics.latency.timed_calls`), whose
+`torch.cuda.empty_cache` releases what the caching allocator held after the steady state: "Calling
+`empty_cache()` releases all unused cached memory from PyTorch so that those can be used by other
+GPU applications" (PyTorch 2.15, "CUDA semantics", "Memory management"). One call of the same
+workload after it fills the cache again, so that no timed call allocates afresh
+(`Latency.peak_memory_reset`)."""
+
+
+def timed(own, kind, prompt, batch, characters, knob, seed, repeats, device, args):
+    """One timing of `kind` after its steady state: the `Latency` record, with the thermal state at
+    its start and end in its conditions, and the steady-state record. The steady state runs first
+    (`tools.measurement.steady_state`), then `WARMUP` calls after the peak reset, then the timed
+    calls."""
+
+    def call() -> None:
+        own.generate(prompt, batch, characters, TEMPERATURE, knob, make_generator(seed))
+
+    def seconds() -> float:
+        synchronize(device)
+        start = time.perf_counter()
+        call()
+        synchronize(device)
+        return time.perf_counter() - start
+
+    begun = machine.thermal(device)
+    steady = steady_state(seconds, args.steady_window, args.steady_threshold, args.steady_limit)
+    result = dataclasses.asdict(time_generation(
+        kind, own, prompt, batch, characters, knob, temperature=TEMPERATURE, warmup=WARMUP,
+        repeats=repeats, seed=seed, device=device, precision=str(torch.get_default_dtype()),
+    ))  # fmt: skip
+    result["conditions"][machine.THERMAL_KEY] = {
+        "start": begun, "end": machine.thermal(device),
+    }  # fmt: skip
+    return result, steady
+
+
 def is_pricing(invocation: dict) -> bool:
     """Whether a recorded `latency` invocation (command.json) was a pricing run."""
     return PRICING in invocation["argv"]
@@ -111,11 +162,13 @@ def is_pricing(invocation: dict) -> bool:
 
 def check(args: argparse.Namespace) -> None:
     """Before the invocation is recorded: ValueError if the directory's live `latency`
-    invocations are of the other kind (a pricing run beside M6's repeatability timings, or the
+    invocations measured in the order of another seed (`common.check_order`) or are of the other
+    kind (a pricing run beside M6's repeatability timings, or the
     reverse): their records would be read as one."""
     path = args.output / "command.json"
     recorded = read_json(path).get("latency", []) if path.exists() else []
     live = [i for i in recorded if "discarded" not in i]
+    check_order(args)
     if any(is_pricing(i) != args.pricing for i in live):
         kind = "a pricing run" if args.pricing else "M6's repeatability timings"
         raise ValueError(
@@ -151,9 +204,10 @@ def run(args: argparse.Namespace) -> bool:
 
 
 def measure(args: argparse.Namespace) -> bool:
-    """Every M6 and M7 setting not yet recorded, in order, in this process."""
+    """Every M6 and M7 setting not yet recorded, in this process, in the order of
+    `common.measurement_order` within each size: the families, knobs, batch sizes and each
+    setting's timings interleaved."""
     out, device = args.output, select_device(args.device)  # configured on CUDA before any work
-    precision = str(torch.get_default_dtype())
     prompt = torch.zeros(args.prompt_length, dtype=torch.long)
     done = {r["key"] for r in read_lines(out / LATENCY)} | {
         r["key"] for r in read_lines(out / GENERATION)
@@ -161,66 +215,45 @@ def measure(args: argparse.Namespace) -> bool:
     samplers = {}
 
     def sampler(size, family):
+        """The samplers of one size, both families kept while its settings run, which interleave
+        the families (`common.measurement_order`)."""
         if (size, family) not in samplers:
-            samplers.clear()
+            if any(built != size for built, _ in samplers):
+                samplers.clear()
             samplers[size, family] = build(args, size, family, device)
         return samplers[size, family]
-
-    def timed(own, kind, batch, characters, knob, seed, repeats):
-        """One timing of `kind` after its steady state: the `Latency` record, with the thermal
-        state at its start and end in its conditions, and the steady-state record."""
-
-        def call() -> None:
-            own.generate(prompt, batch, characters, TEMPERATURE, knob, make_generator(seed))
-
-        def seconds() -> float:
-            synchronize(device)
-            start = time.perf_counter()
-            call()
-            synchronize(device)
-            return time.perf_counter() - start
-
-        begun = machine.thermal(device)
-        steady = steady_state(seconds, args.steady_window, args.steady_threshold,
-                              args.steady_limit)  # fmt: skip
-        result = dataclasses.asdict(time_generation(
-            kind, own, prompt, batch, characters, knob, temperature=TEMPERATURE, warmup=0,
-            repeats=repeats, seed=seed, device=device, precision=precision,
-        ))  # fmt: skip
-        result["conditions"][machine.THERMAL_KEY] = {
-            "start": begun, "end": machine.thermal(device),
-        }  # fmt: skip
-        return result, steady
 
     def timing(size, family, knob, batch, index):
         name = f"{size[0]}x{size[1]} {family} knob {knob} batch {batch} timing {index}"
 
-        def measure() -> None:
+        def measure(order: dict) -> None:
             own = sampler(size, family)
-            first, first_steady = timed(own, Measure.TIME_TO_FIRST_CHARACTER, batch, 1, knob,
-                                        index, args.repeats)  # fmt: skip
-            rate, rate_steady = timed(own, Measure.THROUGHPUT, batch, args.characters, knob,
-                                      index, args.repeats)  # fmt: skip
+            first, first_steady = timed(own, Measure.TIME_TO_FIRST_CHARACTER, prompt, batch, 1,
+                                        knob, index, args.repeats, device, args)  # fmt: skip
+            rate, rate_steady = timed(own, Measure.THROUGHPUT, prompt, batch, args.characters,
+                                      knob, index, args.repeats, device, args)  # fmt: skip
             append_lines(out / LATENCY, [{
                 "key": name, "dim": size[0], "depth": size[1], "family": str(family),
                 "knob": knob, "batch": batch, "timing": index,
                 "time_to_first_character": first, "throughput": rate,
                 "steady_state": {"time_to_first_character": first_steady,
                                  "throughput": rate_steady},
+                "order": order,
             }])  # fmt: skip
 
-        return name, measure
+        return size, name, measure
 
     def generation(size, family, knob, length):
         name = f"{size[0]}x{size[1]} {family} knob {knob} length {length} generation"
 
-        def measure() -> None:
+        def measure(order: dict) -> None:
             own = sampler(size, family)
             generated = own.generate(prompt, 1, length, TEMPERATURE, knob, make_generator(0))
             per_batch, conditions, steady = {}, {}, {}
             for batch in args.batches:
-                result, steady[str(batch)] = timed(own, Measure.THROUGHPUT, batch, length, knob,
-                                                   0, args.generation_repeats)  # fmt: skip
+                result, steady[str(batch)] = timed(own, Measure.THROUGHPUT, prompt, batch,
+                                                   length, knob, 0, args.generation_repeats,
+                                                   device, args)  # fmt: skip
                 per_batch[str(batch)] = result["median_seconds"] / (batch * length)
                 conditions[str(batch)] = result["conditions"]
             append_lines(out / GENERATION, [{
@@ -229,10 +262,10 @@ def measure(args: argparse.Namespace) -> bool:
                 "seconds_per_character": per_batch,
                 "generation_flops_per_character": generated.generation_flops / length,
                 "uncached_flops_per_character": generated.uncached_generation_flops / length,
-                "conditions": conditions, "steady_state": steady,
+                "conditions": conditions, "steady_state": steady, "order": order,
             }])  # fmt: skip
 
-        return name, measure
+        return size, name, measure
 
     settings = []
     for size in sizes(args.sizes):
@@ -246,9 +279,15 @@ def measure(args: argparse.Namespace) -> bool:
                 settings += [generation(size, family, knob, n) for n in args.lengths]
     if args.dry_run:
         settings = settings[:1]  # a dry run: the first timing setting only
+    record_order(args)
+    ordered = measurement_order(settings, lambda setting: setting[0], args.order_seed)
     return run_settings(
-        settings, done, Deadline(args.max_hours), before_first=settle_before_first(args)
-    )
+        ((name, partial(run, order_record(args.order_seed, position)))
+         for position, (_, name, run) in ordered),
+        done,
+        Deadline(args.max_hours),
+        before_first=settle_before_first(args),
+    )  # fmt: skip
 
 
 def spread(values: list[float]) -> float | None:
@@ -256,9 +295,14 @@ def spread(values: list[float]) -> float | None:
     return None if not values else max(values) / min(values) - 1
 
 
+MEASURES = ("time_to_first_character", "throughput")
+
+
 def repeatability(records: list[dict]) -> list[dict]:
     """Per size, family, knob and batch: the relative spread of the ten medians and of the ten
-    90th percentiles of each measure, against the 10% floor of C6."""
+    90th percentiles of each measure, against the 10% floor of C6; and the SM clock at the start
+    and end of the timing whose clock fell most, marked "↓" beyond `machine.CLOCK_DROP`
+    (`machine.clock_label`), "—" where no clock was read."""
     groups = sorted({(r["dim"], r["depth"], r["family"], r["knob"], r["batch"]) for r in records})
     rows = []
     for group in groups:
@@ -266,7 +310,7 @@ def repeatability(records: list[dict]) -> list[dict]:
               == group]  # fmt: skip
         row = dict(zip(("dim", "depth", "family", "knob", "batch"), group, strict=True))
         row["timings"] = len(at)
-        for measure in ("time_to_first_character", "throughput"):
+        for measure in MEASURES:
             for statistic in ("median_seconds", "p90_seconds"):
                 values = [r[measure][statistic] for r in at]
                 row[f"{measure} {statistic} spread"] = spread(values)
@@ -275,8 +319,20 @@ def repeatability(records: list[dict]) -> list[dict]:
             for key, value in row.items()
             if key.endswith("spread")
         )
+        readings = [r[m]["conditions"].get(machine.THERMAL_KEY) for r in at for m in MEASURES]
+        drops = [(d, i) for i, reading in enumerate(readings)
+                 if (d := machine.clock_drop(reading)) is not None]  # fmt: skip
+        row["sm clock (largest fall)"] = machine.clock_label(readings[max(drops)[1]]) \
+            if drops else "—"  # fmt: skip
         rows.append(row)
     return rows
+
+
+def different_gpus(records: list[dict]) -> str | None:
+    """The CRITICAL line when M6's timings ran on more than one GPU (`machine.different_gpus`)."""
+    uuids = {u for r in records for m in MEASURES
+             if (u := machine.gpu_uuid(r[m]["conditions"]))}  # fmt: skip
+    return machine.different_gpus({"M6": uuids})
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -306,6 +362,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--head-width", type=int, default=HEAD_WIDTH)
     add_steady_arguments(parser)
     add_settle_arguments(parser)
+    add_order_argument(parser)
     add_dry_run_argument(parser)
 
 
